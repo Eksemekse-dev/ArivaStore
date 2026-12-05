@@ -147,6 +147,12 @@ enum Paths {
     static var ipas: URL { directory("ipa") }
     static var arivaApps: URL { directory("ariva-apps") }
     static var scripts: URL { directory("jit-scripts") }
+    static var shortcuts: URL {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let url = docs.appendingPathComponent("Shortcuts", isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
 
     /// Ikona i dyliby należące do konkretnego pliku IPA.
     static func mods(_ ipa: String) -> URL { directory("mods-" + ipa) }

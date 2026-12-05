@@ -28,6 +28,8 @@ final class Model: ObservableObject {
     @Published var targetChoice: PendingTargetChoice?
     @Published var pending: PendingInstall?
     @Published var shortcutSetupApp: InstalledApp?
+    @Published var generatedPerAppShortcutURL: URL?
+    @Published var generatedUniversalShortcutURL: URL?
     @Published var hasPairing = FileManager.default.fileExists(atPath: Paths.pairing.path)
 
     @Published var jitScripts: [JITScript] = []
@@ -409,6 +411,7 @@ final class Model: ObservableObject {
 
     func launchInAriva(_ app: InstalledApp) {
         if !hasLauncherShortcut {
+            prepareShortcutFiles(for: app)
             shortcutSetupApp = app
             return
         }
@@ -417,11 +420,72 @@ final class Model: ObservableObject {
         }
     }
 
-    func createShortcutAndLaunch(_ app: InstalledApp) {
+    @discardableResult
+    func prepareShortcutFiles(for app: InstalledApp) -> (perApp: URL, universal: URL)? {
+        guard let webURL = launchRedirectURL(for: app) else { return nil }
+        guard let files = try? ArivaShortcutBuilder.writeShortcutFiles(
+            for: app,
+            launchURLString: webURL.absoluteString
+        ) else {
+            return nil
+        }
+        generatedPerAppShortcutURL = files.perApp
+        generatedUniversalShortcutURL = files.universal
+        return files
+    }
+
+    func createShortcutAndImport(_ app: InstalledApp, universal: Bool = false) {
+        run("Generowanie i import skrótu dla \(app.name)…") {
+            try await self.signGuestAppIfNeeded(app)
+
+            guard let webURL = self.launchRedirectURL(for: app) else {
+                throw CoreError(message: "Niepoprawny adres strony przekierowania launchera w Ustawieniach.")
+            }
+            let perAppData = try ArivaShortcutBuilder.buildBinaryShortcut(
+                launchURLString: webURL.absoluteString,
+                universal: false
+            )
+            let universalData = try ArivaShortcutBuilder.buildBinaryShortcut(
+                launchURLString: webURL.absoluteString,
+                universal: true
+            )
+            if let files = try? ArivaShortcutBuilder.writeShortcutFiles(
+                for: app,
+                launchURLString: webURL.absoluteString
+            ) {
+                self.generatedPerAppShortcutURL = files.perApp
+                self.generatedUniversalShortcutURL = files.universal
+            }
+
+            let port = try await LocalShortcutServer.shared.serve(
+                perAppData: perAppData,
+                universalData: universalData
+            )
+            let endpoint = universal ? "ArivaStart.shortcut" : "app.shortcut"
+            let shortcutTitle = ArivaShortcutBuilder.shortcutTitle(for: app.name, universal: universal)
+            let localShortcutURL = "http://127.0.0.1:\(port)/\(endpoint)"
+
+            var importComps = URLComponents(string: "shortcuts://import-shortcut")
+            importComps?.queryItems = [
+                URLQueryItem(name: "url", value: localShortcutURL),
+                URLQueryItem(name: "name", value: shortcutTitle),
+                URLQueryItem(name: "silent", value: "true"),
+            ]
+
+            self.hasLauncherShortcut = true
+            self.shortcutSetupApp = nil
+
+            guard let importURL = importComps?.url, await UIApplication.shared.open(importURL) else {
+                throw CoreError(message: "Nie udało się otworzyć aplikacji Skróty. Możesz udostępnić lub zapisać plik .shortcut ręcznie.")
+            }
+        }
+    }
+
+    func launchDirectlyAndColdBoot(_ app: InstalledApp) {
         shortcutSetupApp = nil
         hasLauncherShortcut = true
-        run("Tworzenie skrótu i uruchamianie \(app.name)…") {
-            try await self.signAndColdBootViaShortcut(app, createShortcutFirst: true)
+        run("Uruchamianie \(app.name)…") {
+            try await self.signAndColdBootViaShortcut(app, bypassShortcut: true)
         }
     }
 
@@ -435,8 +499,7 @@ final class Model: ObservableObject {
         return comps?.url
     }
 
-    private func signAndColdBootViaShortcut(_ app: InstalledApp, createShortcutFirst: Bool = false) async throws {
-        // 1. Podpisz plik .app certyfikatem użytkownika, jeśli nie został jeszcze podpisany.
+    private func signGuestAppIfNeeded(_ app: InstalledApp) async throws {
         if !app.signedWithCert, let appPath = app.appPath {
             if teamID == nil {
                 guard let password = Keychain.load(), !email.isEmpty else {
@@ -454,30 +517,39 @@ final class Model: ObservableObject {
                 try? JSONEncoder().encode(installed).write(to: Paths.installed, options: .atomic)
             }
         }
+    }
+
+    private func signAndColdBootViaShortcut(_ app: InstalledApp, bypassShortcut: Bool = false) async throws {
+        try await signGuestAppIfNeeded(app)
 
         guard let webURL = launchRedirectURL(for: app) else {
             throw CoreError(message: "Niepoprawny adres strony przekierowania launchera w Ustawieniach.")
         }
 
-        // 2. Uruchom skrót (lub stronę przekierowania) i zamknij ArivaStore,
-        //    aby strona odpaliła Arivę na nowo z argumentem arivastore://start?app=...
-        if createShortcutFirst,
-           let createURL = URL(string: "shortcuts://create-shortcut"),
-           await UIApplication.shared.open(createURL) {
-            return
+        if !bypassShortcut {
+            var perAppComps = URLComponents(string: "shortcuts://run-shortcut")
+            perAppComps?.queryItems = [
+                URLQueryItem(name: "name", value: ArivaShortcutBuilder.shortcutTitle(for: app.name, universal: false)),
+            ]
+
+            var universalComps = URLComponents(string: "shortcuts://run-shortcut")
+            universalComps?.queryItems = [
+                URLQueryItem(name: "name", value: "ArivaStart"),
+                URLQueryItem(name: "input", value: "text"),
+                URLQueryItem(name: "text", value: webURL.absoluteString),
+            ]
+
+            if let perAppURL = perAppComps?.url, await UIApplication.shared.open(perAppURL) {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                exit(0)
+            }
+            if let universalURL = universalComps?.url, await UIApplication.shared.open(universalURL) {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                exit(0)
+            }
         }
 
-        var shortcutComps = URLComponents(string: "shortcuts://run-shortcut")
-        shortcutComps?.queryItems = [
-            URLQueryItem(name: "name", value: "ArivaStart"),
-            URLQueryItem(name: "input", value: "text"),
-            URLQueryItem(name: "text", value: webURL.absoluteString),
-        ]
-
-        if let shortcutURL = shortcutComps?.url, await UIApplication.shared.open(shortcutURL) {
-            try? await Task.sleep(nanoseconds: 250_000_000)
-            exit(0)
-        } else if await UIApplication.shared.open(webURL) {
+        if await UIApplication.shared.open(webURL) {
             try? await Task.sleep(nanoseconds: 250_000_000)
             exit(0)
         } else {

@@ -24,6 +24,8 @@ targets:
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         NSLocalNetworkUsageDescription: ArivaStore łączy się z tym urządzeniem przez LocalDevVPN, aby instalować aplikacje i aktywować JIT.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
         CFBundleURLTypes:
           - CFBundleURLName: dev.eksemekse.arivastore
             CFBundleURLSchemes:
