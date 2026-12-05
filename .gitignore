@@ -1,6 +1,8 @@
 build/
 DerivedData/
 core/target/
+vendor/
+jit-helper/Info.plist
 *.xcodeproj
 *.xcworkspace
 app/Info.plist

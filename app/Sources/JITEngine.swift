@@ -1,34 +1,113 @@
 import Darwin
 import Foundation
-import UIKit
 
-/// ArivaStore nie włącza JIT samodzielnie: proces nie może podpiąć debuggera do samego siebie
-/// (zatrzymałby własny tunel), więc robi to osobna aplikacja StikDebug.
-enum StikDebug {
-    static let notInstalled = "Nie udało się otworzyć StikDebug. Zainstaluj go, zaimportuj w nim plik parowania i włącz LocalDevVPN."
+/// Wbudowany silnik StikDebug (StikJIT) działający w rozszerzeniu ArivaJIT.
+enum JITHelper {
+    enum Operation {
+        /// Tylko sprawdza połączenie i montuje DDI.
+        case prepare
+        /// Włącza JIT w działającym procesie.
+        case process(pid_t)
+        /// Uruchamia zainstalowaną aplikację z JIT.
+        case app(bundleID: String)
+    }
 
-    /// `bundle-id` bez `pid`: StikDebug sam uruchamia aplikację pod debuggerem.
-    static func enableJITURL(bundleID: String, script: JITScript) throws -> URL {
-        var components = URLComponents()
-        components.scheme = "stikdebug"
-        components.host = "enable-jit"
-        var items = [URLQueryItem(name: "bundle-id", value: bundleID)]
-        if script.id != JITScripts.automatic.id {
-            if script.isBundled {
-                items.append(URLQueryItem(name: "script-name", value: script.name))
-            } else {
-                // base64url, żeby znaki "+" i "/" nie zostały zmienione po drodze.
-                let encoded = Data(script.code.utf8).base64EncodedString()
-                    .replacingOccurrences(of: "+", with: "-")
-                    .replacingOccurrences(of: "/", with: "_")
-                items.append(URLQueryItem(name: "script-data", value: encoded))
+    private static var extensionID: String? {
+        Bundle.main.builtInPlugInsURL
+            .flatMap { Bundle(url: $0.appendingPathComponent("ArivaJIT.appex")) }?
+            .bundleIdentifier
+    }
+
+    private static func request(_ operation: Operation, script: JITScript) throws -> (String, [String: Any]) {
+        guard #available(iOS 17.4, *) else {
+            throw CoreError(message: "Wbudowany silnik JIT wymaga iOS 17.4 lub nowszego.")
+        }
+        guard let extensionID else {
+            throw CoreError(message: "W tej instalacji brakuje rozszerzenia ArivaJIT. Zainstaluj ponownie, nie usuwając rozszerzeń.")
+        }
+        guard let pairing = try? Data(contentsOf: Paths.pairing) else {
+            throw CoreError(message: "Zaimportuj plik parowania (RPPairing) w Ustawieniach.")
+        }
+        let defaults = UserDefaults.standard
+        let address = (defaults.string(forKey: "deviceIP") ?? "10.7.0.1")
+            .split(separator: "/").first.map(String.init) ?? "10.7.0.1"
+        let port = defaults.integer(forKey: "rpPort")
+
+        var info: [String: Any] = [
+            "pairing": pairing,
+            "deviceIP": address.trimmingCharacters(in: .whitespaces),
+            "port": port == 0 ? 49152 : port,
+        ]
+        switch operation {
+        case .prepare:
+            info["operation"] = "prepare"
+        case .process(let pid):
+            guard ArivaJITStatus.hasGetTaskAllow() else {
+                throw CoreError(message: "ArivaStore nie ma uprawnienia get-task-allow. Zainstaluj ją ponownie, podpisując certyfikatem deweloperskim (Apple ID).")
+            }
+            info["operation"] = "process"
+            info["pid"] = Int(pid)
+        case .app(let bundleID):
+            info["operation"] = "app"
+            info["bundleID"] = bundleID
+        }
+        if script.isBundled {
+            info["script"] = script.name
+        } else {
+            info["customScript"] = Data(script.code.utf8).base64EncodedString()
+        }
+        return (extensionID, info)
+    }
+
+    private static func start(_ operation: Operation, script: JITScript,
+                              completion: @escaping (Result<String, Error>) -> Void) {
+        do {
+            let (id, info) = try request(operation, script: script)
+            ArivaExtensionRunner.runExtension(withIdentifier: id, userInfo: info) { result, message in
+                let log = result?["log"] as? String ?? ""
+                if result?["ok"] as? Bool == true {
+                    completion(.success(log))
+                } else {
+                    let reason = result?["error"] as? String ?? message ?? "Nieznany błąd JIT."
+                    completion(.failure(CoreError(message: reason)))
+                }
+            }
+        } catch {
+            completion(.failure(error))
+        }
+    }
+
+    /// Zwraca dziennik silnika.
+    static func run(_ operation: Operation, script: JITScript = JITScripts.automatic) async throws -> String {
+        try await withCheckedThrowingContinuation { continuation in
+            start(operation, script: script) { continuation.resume(with: $0) }
+        }
+    }
+
+    /// Dla `main.swift`, przed `UIApplicationMain`. Zwraca opis błędu albo nil, gdy JIT działa.
+    static func enableOwnProcessBlocking(script: JITScript, timeout: TimeInterval) -> String? {
+        if ArivaJITStatus.isDebugged() { return nil }
+        let lock = NSLock()
+        var failure: String?
+        start(.process(getpid()), script: script) { result in
+            if case .failure(let error) = result {
+                lock.lock()
+                failure = error.localizedDescription
+                lock.unlock()
             }
         }
-        components.queryItems = items
-        guard let url = components.url else {
-            throw CoreError(message: "Nie można zbudować adresu StikDebug.")
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if ArivaJITStatus.isDebugged() { return nil }
+            lock.lock()
+            let reason = failure
+            lock.unlock()
+            if let reason { return reason }
+            // Obsługa pętli zdarzeń: odpowiedzi systemu mogą trafiać na wątek główny.
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
+            usleep(50_000)
         }
-        return url
+        return "Przekroczono czas oczekiwania na JIT."
     }
 }
 
@@ -56,20 +135,20 @@ enum LiveContainer {
     }
 }
 
-/// Skrypty wykonywane przez StikDebug (potrzebne tylko na urządzeniach z TXM, iOS 26+).
+/// Skrypty silnika StikDebug (potrzebne tylko na urządzeniach z TXM, iOS 26+).
 enum JITScripts {
     static let automatic = JITScript(
         id: "auto", name: "auto",
-        description: "Nie wysyła skryptu. StikDebug sam decyduje, co zrobić.",
+        description: "Domyślnie universal.js, używany tylko tam, gdzie jest potrzebny.",
         isBundled: true, code: "")
 
     private static let builtIn = [
         automatic,
         JITScript(id: "universal.js", name: "universal.js",
-                  description: "Skrypt uniwersalny ze StikDebug. Dla aplikacji obsługujących protokół JIT z iOS 26.",
+                  description: "Skrypt uniwersalny ze StikJIT. Dla aplikacji obsługujących protokół JIT z iOS 26.",
                   isBundled: true, code: ""),
         JITScript(id: "legacy.js", name: "legacy.js",
-                  description: "Starszy skrypt ze StikDebug, dla aplikacji, które go wymagają.",
+                  description: "Starszy skrypt ze StikJIT, dla aplikacji, które go wymagają.",
                   isBundled: true, code: ""),
     ]
 
@@ -97,17 +176,5 @@ enum JITScripts {
 
     static func named(_ name: String) -> JITScript {
         load().first(where: { $0.name == name }) ?? automatic
-    }
-}
-
-enum JITStatus {
-    /// Czeka, aż w procesie pojawi się flaga CS_DEBUGGED.
-    static func waitUntilEnabled(timeout: TimeInterval) -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        repeat {
-            if ArivaJITStatus.isDebugged() { return true }
-            usleep(100_000)
-        } while Date() < deadline
-        return false
     }
 }

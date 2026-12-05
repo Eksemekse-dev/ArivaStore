@@ -26,6 +26,16 @@ NS_ASSUME_NONNULL_BEGIN
 
 @end
 
+@interface ArivaExtensionRunner : NSObject
+
+/// Uruchamia rozszerzenie z paczki aplikacji (prywatne API NSExtension, jak w LiveContainer).
+/// `reply` jest wywoływane dokładnie raz, na wątku w tle.
++ (void)runExtensionWithIdentifier:(NSString *)identifier
+                          userInfo:(NSDictionary *)userInfo
+                             reply:(void (^)(NSDictionary * _Nullable result, NSString * _Nullable errorMessage))reply;
+
+@end
+
 @interface ArivaNativeLauncher : NSObject
 
 + (void)relaunchArivaWithURL:(NSURL *)url

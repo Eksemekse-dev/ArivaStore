@@ -16,7 +16,7 @@ i instaluje bezpośrednio na telefonie. To osobny projekt, nie fork SideStore.
 - pliki parowania RPPairing (iOS 26.4+) oraz klasyczne (starsze iOS),
 - wybór certyfikatu do unieważnienia po osiągnięciu limitu (błąd 7460),
 - ręczne ustawienie serwera anisette i nagłówków klienta,
-- włączanie JIT przez [StikDebug](https://github.com/StikDebug/StikDebug),
+- włączanie JIT wbudowanym silnikiem StikDebug ([StikJIT](https://github.com/StikDebug/StikJIT)),
 - instalacja i uruchamianie aplikacji w [LiveContainer](https://github.com/LiveContainer/LiveContainer).
 
 ## Zmiany logowania u Apple (jesień 2026)
@@ -51,17 +51,19 @@ Aby ArivaStore odświeżał sam siebie, zainstaluj w nim raz jego własny plik I
 
 ## JIT
 
-ArivaStore nie włącza JIT samodzielnie, bo proces nie może podpiąć debuggera do samego siebie.
+Silnik StikDebug (biblioteka StikJIT) jest wbudowany w rozszerzenie `ArivaJIT`; osobna aplikacja
+StikDebug nie jest potrzebna. Wymagane: iOS 17.4+, plik **RPPairing** zaimportowany w ArivaStore,
+włączony LocalDevVPN, tryb programisty i podpis z `get-task-allow`. Przy instalacji nie usuwaj
+rozszerzeń aplikacji (rozszerzenie zajmuje dodatkowe App ID). Pierwsze przygotowanie pobiera
+Developer Disk Image, więc potrzebuje internetu: *Aktywator JIT → Przygotuj JIT*.
 
-**StikDebug** (aplikacje na iPhonie i w Ariva): zainstaluj go, zaimportuj w nim plik parowania
-i włącz LocalDevVPN. ArivaStore otwiera `stikdebug://enable-jit?bundle-id=…`.
-Dla aplikacji w Ariva zamyka się, a StikDebug uruchamia ją na nowo pod debuggerem.
-ArivaStore musi być podpisana z uprawnieniem `get-task-allow`.
-Skrypt (`universal.js`, `legacy.js` lub własny) liczy się tylko na urządzeniach z TXM (iOS 26+),
-a sama aplikacja musi obsługiwać odpowiedni protokół JIT.
+- Aplikacje na iPhonie: silnik uruchamia je od nowa z JIT.
+- Aplikacje w Ariva: ArivaStore uruchamia się ponownie i włącza JIT przed startem aplikacji.
+- Skrypt (`universal.js`, `legacy.js` lub własny) liczy się tylko na urządzeniach z TXM (iOS 26+),
+  a sama aplikacja musi obsługiwać odpowiedni protokół JIT.
 
 **LiveContainer**: wybierz go jako miejsce instalacji. Aplikacje ze źródeł są przekazywane adresem
-pobierania, a pliki z telefonu przez „Udostępnij IPA”. W LiveContainer ustaw JIT Enabler na StikDebug.
+pobierania, a pliki z telefonu przez „Udostępnij IPA”. LiveContainer jest na razie osobną aplikacją i używa własnych ustawień JIT (JIT Enabler: StikDebug).
 Uruchamianie zakłada folder `<bundle ID>.app`; kopia zainstalowana drugi raz obok pierwszej
 dostaje inną nazwę i trzeba ją uruchomić z samego LiveContainer.
 
@@ -88,4 +90,4 @@ Odświeżanie jest ręczne. Domyślny serwer anisette jest zewnętrzny (`ani.ilo
 
 ## Licencja
 
-GPL-3.0 (plik `LICENSE`). isideload i idevice: MIT.
+GPL-3.0 (plik `LICENSE`). Cudzy kod i jego licencje: [THIRD_PARTY.md](THIRD_PARTY.md).

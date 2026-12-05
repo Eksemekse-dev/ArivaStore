@@ -576,35 +576,19 @@ final class Model: ObservableObject {
         busy = "Uruchamianie \(app.name)…"
 
         if jit {
-            try await coldBootThroughStikDebug(app, scriptName: scriptName)
-        } else {
-            try await coldBootNatively(app)
+            guard ArivaJITStatus.hasGetTaskAllow() else {
+                throw CoreError(message: "ArivaStore nie ma uprawnienia get-task-allow. Zainstaluj ją ponownie, podpisując certyfikatem deweloperskim (Apple ID).")
+            }
+            // Pobranie i montowanie DDI trwa długo, więc robimy to przed restartem.
+            busy = "Przygotowanie JIT…"
+            _ = try await JITHelper.run(.prepare)
+            busy = "Uruchamianie \(app.name)…"
         }
+        try await coldBootNatively(app, jit: jit, scriptName: scriptName)
     }
 
-    /// StikDebug uruchamia ArivaStore na nowo pod debuggerem, a `main.swift` startuje wybraną .app.
-    /// JIT dotyczy procesu, więc włączony przed restartem przepadłby.
-    private func coldBootThroughStikDebug(_ app: InstalledApp, scriptName: String) async throws {
-        guard ArivaJITStatus.hasGetTaskAllow() else {
-            throw CoreError(message: "ArivaStore nie ma uprawnienia get-task-allow. Zainstaluj ją ponownie, podpisując certyfikatem deweloperskim (Apple ID).")
-        }
-        guard let ownID = Bundle.main.bundleIdentifier else {
-            throw CoreError(message: "Nie można odczytać bundle ID ArivaStore.")
-        }
-        let url = try StikDebug.enableJITURL(bundleID: ownID, script: JITScripts.named(scriptName))
-
-        // Dłuższy czas ważności: StikDebug prosi o potwierdzenie i zestawia tunel.
-        PendingColdBoot.save(appName: app.bundleID, jit: true, scriptName: scriptName, ttlSeconds: 180)
-        guard await UIApplication.shared.open(url, options: [:]) else {
-            PendingColdBoot.clear()
-            throw CoreError(message: StikDebug.notInstalled)
-        }
-        // Kończymy proces, żeby StikDebug uruchomił nowy, zamiast wrócić do tego.
-        kill(getpid(), SIGKILL)
-    }
-
-    private func coldBootNatively(_ app: InstalledApp) async throws {
-        PendingColdBoot.save(appName: app.bundleID, jit: false, scriptName: app.jitScriptName, ttlSeconds: 45)
+    private func coldBootNatively(_ app: InstalledApp, jit: Bool, scriptName: String) async throws {
+        PendingColdBoot.save(appName: app.bundleID, jit: jit, scriptName: scriptName, ttlSeconds: 45)
         let launchURL = buildColdBootSchemeURL(for: app)
 
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -648,6 +632,13 @@ final class Model: ObservableObject {
         }
     }
 
+    func prepareJIT() {
+        run("Przygotowanie JIT…") {
+            _ = try await JITHelper.run(.prepare)
+            self.message = "Silnik JIT jest gotowy."
+        }
+    }
+
     func activateJIT(for app: InstalledApp, scriptName: String) async {
         guard !jitRunning, busy == nil else { return }
         jitRunning = true
@@ -657,14 +648,24 @@ final class Model: ObservableObject {
         do {
             switch app.target {
             case .iphone:
-                let url = try StikDebug.enableJITURL(bundleID: app.bundleID, script: JITScripts.named(scriptName))
-                jitLogs.append("Otwieram StikDebug dla \(app.name) (\(app.bundleID))…")
-                guard await UIApplication.shared.open(url, options: [:]) else {
-                    throw CoreError(message: StikDebug.notInstalled)
+                // iOS nie może wstrzymać nas w trakcie, gdy uruchomiona aplikacja przejdzie na wierzch.
+                let background = UIApplication.shared.beginBackgroundTask()
+                defer { UIApplication.shared.endBackgroundTask(background) }
+                let script = JITScripts.named(scriptName)
+                let log: String
+                if app.bundleID == Bundle.main.bundleIdentifier {
+                    jitLogs.append("Włączam JIT dla ArivaStore…")
+                    log = try await JITHelper.run(.process(getpid()), script: script)
+                } else {
+                    jitLogs.append("Przygotowuję urządzenie…")
+                    _ = try await JITHelper.run(.prepare)
+                    jitLogs.append("Uruchamiam \(app.name) z JIT…")
+                    log = try await JITHelper.run(.app(bundleID: app.bundleID), script: script)
                 }
-                jitLogs.append("Żądanie wysłane. Wynik pokaże StikDebug.")
+                jitLogs += log.split(separator: "\n").map(String.init)
+                jitLogs.append("Silnik JIT zakończył pracę bez błędu.")
             case .ariva:
-                jitLogs.append("Podpisuję \(app.name) i przekazuję ArivaStore do StikDebug…")
+                jitLogs.append("Podpisuję \(app.name) i uruchamiam z JIT…")
                 busy = "Przygotowanie uruchomienia \(app.name)…"
                 defer { busy = nil }
                 try await signAndColdBoot(app, jit: true, scriptName: scriptName)

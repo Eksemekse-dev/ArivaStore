@@ -134,8 +134,8 @@ struct TargetChoiceView: View {
                 }
 
                 if target == .ariva {
-                    Section("JIT przy uruchomieniu (StikDebug)") {
-                        Toggle("Włączaj JIT przez StikDebug", isOn: $autoJIT)
+                    Section("JIT przy uruchomieniu") {
+                        Toggle("Włączaj JIT", isOn: $autoJIT)
                         Picker("Skrypt .js", selection: $selectedScript) {
                             ForEach(model.jitScripts) { script in
                                 Text(script.name).tag(script.name)
@@ -245,7 +245,7 @@ struct InstalledView: View {
                         }
 
                         if app.target == .ariva {
-                            Toggle("JIT przez StikDebug przy starcie", isOn: Binding(
+                            Toggle("JIT przy starcie", isOn: Binding(
                                 get: { app.autoJITOnLaunch },
                                 set: { model.setAutoJIT(for: app, enabled: $0) }
                             ))
@@ -367,10 +367,12 @@ struct JITActivatorView: View {
                             }
                         }
                         Button("Importuj własny plik .js") { importingScript = true }
+                        Button("Przygotuj JIT (sprawdź silnik)") { model.prepareJIT() }
+                            .disabled(model.busy != nil)
                     } header: {
-                        Text("Silnik: StikDebug")
+                        Text("Silnik: StikDebug (wbudowany)")
                     } footer: {
-                        Text("Wymaga aplikacji StikDebug z zaimportowanym plikiem parowania i włączonego LocalDevVPN. Skrypt jest używany tylko na urządzeniach z TXM (iOS 26+).")
+                        Text("Wymaga iOS 17.4+, pliku RPPairing z Ustawień i włączonego LocalDevVPN. Skrypt jest używany tylko na urządzeniach z TXM (iOS 26+).")
                     }
                 }
 
@@ -424,16 +426,16 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
-                    Toggle("JIT przez StikDebug dla nowych aplikacji", isOn: model.$autoJITDefault)
+                    Toggle("JIT dla nowych aplikacji", isOn: model.$autoJITDefault)
                     Picker("Domyślny skrypt .js", selection: model.$defaultJITScript) {
                         ForEach(model.jitScripts) { script in
                             Text(script.name).tag(script.name)
                         }
                     }
                 } header: {
-                    Text("JIT (StikDebug)")
+                    Text("JIT (wbudowany StikDebug)")
                 } footer: {
-                    Text("Gdy włączone, nowe aplikacje w Ariva są uruchamiane przez StikDebug, który włącza JIT.")
+                    Text("Gdy włączone, nowe aplikacje w Ariva startują z JIT. Silnik: StikJIT (MPL-2.0), szczegóły w THIRD_PARTY.md.")
                 }
 
                 Section {

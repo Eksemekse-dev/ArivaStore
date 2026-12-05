@@ -186,9 +186,12 @@ enum GuestBinaryLoader {
             return "Nie znaleziono aplikacji \(request.appName) w Ariva."
         }
 
-        // Przy JIT ten proces powinien być już uruchomiony przez StikDebug pod debuggerem.
-        if request.jit ?? app.autoJITOnLaunch, !JITStatus.waitUntilEnabled(timeout: 5) {
-            return "JIT nie został włączony dla tego uruchomienia. Użyj przycisku Uruchom w Moje aplikacje i potwierdź prośbę w StikDebug (sprawdź LocalDevVPN i plik parowania w StikDebug)."
+        // JIT musi być włączony w tym (nowym) procesie, zanim wystartuje aplikacja.
+        if request.jit ?? app.autoJITOnLaunch {
+            let script = JITScripts.named(request.scriptName ?? app.jitScriptName)
+            if let reason = JITHelper.enableOwnProcessBlocking(script: script, timeout: 12) {
+                return "Nie udało się włączyć JIT: \(reason)"
+            }
         }
 
         guard let appURL = resolveAppURL(for: app),

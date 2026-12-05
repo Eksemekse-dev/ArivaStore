@@ -602,3 +602,62 @@ extern int csops(pid_t pid, unsigned int ops, void *useraddr, size_t usersize);
 }
 
 @end
+
+@protocol ArivaPrivateExtension <NSObject>
++ (nullable id)extensionWithIdentifier:(NSString *)identifier error:(NSError **)error;
+- (void)beginExtensionRequestWithInputItems:(NSArray *)items completion:(void (^)(NSUUID *identifier))completion;
+- (void)setRequestCompletionBlock:(void (^)(NSUUID *identifier, NSArray *items))block;
+- (void)setRequestCancellationBlock:(void (^)(NSUUID *identifier, NSError *error))block;
+- (void)setRequestInterruptionBlock:(void (^)(NSUUID *identifier))block;
+@end
+
+@implementation ArivaExtensionRunner
+
++ (void)runExtensionWithIdentifier:(NSString *)identifier
+                          userInfo:(NSDictionary *)userInfo
+                             reply:(void (^)(NSDictionary * _Nullable, NSString * _Nullable))reply {
+    // Obiekt rozszerzenia musi żyć do końca żądania.
+    static NSMutableSet *running;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ running = [NSMutableSet set]; });
+
+    Class<ArivaPrivateExtension> cls = (Class<ArivaPrivateExtension>)NSClassFromString(@"NSExtension");
+    NSError *error = nil;
+    id<ArivaPrivateExtension> extension = [cls extensionWithIdentifier:identifier error:&error];
+    if (!extension) {
+        reply(nil, error.localizedDescription ?: @"iOS nie udostępnił rozszerzenia JIT.");
+        return;
+    }
+    @synchronized (running) { [running addObject:extension]; }
+
+    __block BOOL done = NO;
+    __weak id weakExtension = extension;
+    void (^finish)(NSDictionary *, NSString *) = ^(NSDictionary *result, NSString *message) {
+        @synchronized (running) {
+            if (done) return;
+            done = YES;
+            id strongExtension = weakExtension;
+            if (strongExtension) [running removeObject:strongExtension];
+        }
+        reply(result, message);
+    };
+
+    [extension setRequestCompletionBlock:^(NSUUID *uuid, NSArray *items) {
+        NSExtensionItem *item = items.firstObject;
+        finish(item.userInfo, item.userInfo ? nil : @"Rozszerzenie JIT nie zwróciło wyniku.");
+    }];
+    [extension setRequestCancellationBlock:^(NSUUID *uuid, NSError *cancelError) {
+        finish(nil, cancelError.localizedDescription ?: @"Rozszerzenie JIT anulowało żądanie.");
+    }];
+    [extension setRequestInterruptionBlock:^(NSUUID *uuid) {
+        finish(nil, @"Rozszerzenie JIT zostało przerwane przez iOS.");
+    }];
+
+    NSExtensionItem *item = [NSExtensionItem new];
+    item.userInfo = userInfo;
+    [extension beginExtensionRequestWithInputItems:@[item] completion:^(NSUUID *uuid) {
+        if (!uuid) finish(nil, @"Nie udało się uruchomić rozszerzenia JIT.");
+    }];
+}
+
+@end
