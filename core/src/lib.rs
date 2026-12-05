@@ -250,6 +250,18 @@ async fn login(req: LoginRequest, callback: AskFn, ctx: Ctx) -> Result<Value, St
     Ok(result)
 }
 
+fn first_url_scheme(info: &plist::Dictionary) -> Option<String> {
+    info.get("CFBundleURLTypes")?
+        .as_array()?
+        .iter()
+        .filter_map(plist::Value::as_dictionary)
+        .filter_map(|dict| dict.get("CFBundleURLSchemes")?.as_array())
+        .flat_map(|arr| arr.iter())
+        .filter_map(plist::Value::as_string)
+        .map(str::to_string)
+        .next()
+}
+
 /// Odczytuje dane podpisanej aplikacji i jej profilu.
 fn describe(app: &Path) -> Value {
     let info = plist::Value::from_file(app.join("Info.plist"))
@@ -270,6 +282,7 @@ fn describe(app: &Path) -> Value {
             .map(|date| date.to_xml_format()),
         // Sprawdzamy w profilu, czy Apple naprawdę przyznało uprawnienie.
         "memory_limit": profile.as_ref().is_some_and(has_memory_limit),
+        "url_scheme": first_url_scheme(&info),
     })
 }
 
@@ -435,6 +448,7 @@ fn unpack_ipa(req: UnpackRequest) -> Result<Value, String> {
         "version": text("CFBundleShortVersionString"),
         "executable": text("CFBundleExecutable"),
         "app_path": app.to_string_lossy(),
+        "url_scheme": first_url_scheme(&info),
     }))
 }
 

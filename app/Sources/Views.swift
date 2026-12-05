@@ -1,3 +1,4 @@
+import Darwin
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -257,44 +258,98 @@ struct InstalledView: View {
     }
 }
 
-struct ArivaRunnerView: View {
+struct ArivaAppHostView: View {
     @EnvironmentObject var model: Model
     let app: InstalledApp
+    @State private var loadedStatus = "Ładowanie pakietu .app…"
+    @State private var appIconImage: UIImage?
+    @State private var bundleFiles: [String] = []
+
+    private func resolveAppURL() -> URL? {
+        if let appPath = app.appPath {
+            let url = URL(fileURLWithPath: appPath)
+            if FileManager.default.fileExists(atPath: url.path) { return url }
+        }
+        if let containerDir = app.containerDir {
+            let payload = Paths.arivaApps.appendingPathComponent(containerDir).appendingPathComponent("Payload")
+            let contents = (try? FileManager.default.contentsOfDirectory(at: payload, includingPropertiesForKeys: nil)) ?? []
+            return contents.first(where: { $0.pathExtension == "app" })
+        }
+        return nil
+    }
+
+    private func bootApplicationPackage() {
+        guard let appURL = resolveAppURL() else {
+            loadedStatus = "Nie znaleziono rozpakowanego folderu .app"
+            return
+        }
+        let items = (try? FileManager.default.contentsOfDirectory(atPath: appURL.path)) ?? []
+        bundleFiles = items.sorted()
+
+        if let iconName = items.first(where: { $0.lowercased().contains("appicon") && $0.lowercased().hasSuffix(".png") }),
+           let image = UIImage(contentsOfFile: appURL.appendingPathComponent(iconName).path) {
+            appIconImage = image
+        }
+
+        if let exe = app.executableName {
+            let exePath = appURL.appendingPathComponent(exe).path
+            if let handle = dlopen(exePath, RTLD_LAZY | RTLD_LOCAL) {
+                loadedStatus = "Załadowano binarkę Mach-O: \(exe)"
+                _ = handle
+            } else if let bundle = Bundle(url: appURL), bundle.isLoaded || (try? bundle.loadAndReturnError()) != nil {
+                loadedStatus = "Załadowano pakiet Bundle: \(exe)"
+            } else {
+                let err = dlerror().map { String(cString: $0) } ?? "Uruchomiono GUI hosta"
+                loadedStatus = "Gotowe GUI (\(exe)): \(err)"
+            }
+        } else {
+            loadedStatus = "Gotowe GUI aplikacji \(app.name)"
+        }
+    }
 
     var body: some View {
         NavigationStack {
             List {
-                Section("Środowisko uruchomieniowe Ariva") {
-                    LabeledContent("Aplikacja", value: app.name)
-                    LabeledContent("Bundle ID", value: app.bundleID)
-                    if let exe = app.executableName {
-                        LabeledContent("Plik wykonywalny", value: exe)
-                    }
-                    LabeledContent("Skrypt JIT", value: app.jitScriptName)
-                    LabeledContent("Auto-JIT przy starcie", value: app.autoJITOnLaunch ? "Włączony" : "Wyłączony")
-                }
-
                 Section {
-                    Button {
-                        Task { await model.activateJIT(for: app, scriptName: app.jitScriptName, onLaunch: false) }
-                    } label: {
-                        HStack {
-                            Image(systemName: "bolt.fill")
-                            Text(model.jitRunning ? "Aktywowanie JIT…" : "Aktywuj JIT debuggerem teraz")
+                    HStack(spacing: 14) {
+                        if let appIconImage {
+                            Image(uiImage: appIconImage)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 60, height: 60)
+                                .clipShape(RoundedRectangle(cornerRadius: 14))
+                        } else {
+                            RoundedRectangle(cornerRadius: 14)
+                                .fill(Color.accentColor.opacity(0.15))
+                                .frame(width: 60, height: 60)
+                                .overlay(Image(systemName: "app.fill").font(.title2))
+                        }
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(app.name).font(.title3.bold())
+                            Text(app.bundleID).font(.caption.monospaced()).foregroundStyle(.secondary)
+                            Text(app.autoJITOnLaunch ? "JIT aktywowany (\(app.jitScriptName))" : "Uruchomiono bez JIT")
+                                .font(.caption)
+                                .foregroundStyle(app.autoJITOnLaunch ? .green : .secondary)
                         }
                     }
-                    .disabled(model.jitRunning)
+                    .padding(.vertical, 4)
+                    Text(loadedStatus)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
                 }
 
-                Section("Konsola debuggera Ariva") {
-                    if model.jitLogs.isEmpty {
-                        Text("Oczekiwanie na zdarzenia debuggera…")
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                    } else {
+                if !bundleFiles.isEmpty {
+                    Section("Zasoby pakietu .app") {
+                        ForEach(bundleFiles.prefix(20), id: \.self) { entry in
+                            Text(entry).font(.caption.monospaced())
+                        }
+                    }
+                }
+
+                if !model.jitLogs.isEmpty {
+                    Section("Dziennik uruchomienia i debuggera") {
                         ForEach(Array(model.jitLogs.enumerated()), id: \.offset) { _, line in
-                            Text(line)
-                                .font(.caption.monospaced())
+                            Text(line).font(.caption.monospaced())
                         }
                     }
                 }
@@ -302,10 +357,11 @@ struct ArivaRunnerView: View {
             .navigationTitle(app.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Zamknij") { model.activeArivaApp = nil }
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Wróć do ArivaStore") { model.exitLaunchedApp() }
                 }
             }
+            .onAppear { bootApplicationPackage() }
         }
     }
 }

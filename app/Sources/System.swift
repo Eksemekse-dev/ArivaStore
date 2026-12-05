@@ -1,3 +1,4 @@
+import UIKit
 import Foundation
 import Security
 import UserNotifications
@@ -89,4 +90,35 @@ func ownCertificateSerials() -> Set<String> {
               let serial = SecCertificateCopySerialNumberData(certificate, nil) as Data? else { return nil }
         return normalizedSerial(serial.map { String(format: "%02X", $0) }.joined())
     })
+}
+
+
+/// Otwiera docelową aplikację po aktywacji JIT w klasycznym sideloadingu.
+@MainActor
+func openInstalledApp(bundleID: String, urlScheme: String?) async -> Bool {
+    let knownSchemes: [String: String] = [
+        "org.oatmealdome.DolphiniOS": "dolphinios",
+        "com.utmapp.UTM": "utm",
+        "net.kdt.pojavlaunch": "pojavlauncher",
+        "com.rileytestut.Delta": "delta",
+        "org.provenance-emu.provenance": "provenance",
+        "com.libretro.RetroArch": "retroarch",
+    ]
+    let candidates = [urlScheme, knownSchemes[bundleID]].compactMap { $0 }.filter { !$0.isEmpty }
+    for scheme in candidates {
+        if let url = URL(string: "\(scheme)://"), await UIApplication.shared.open(url) {
+            return true
+        }
+    }
+    if let workspaceClass = NSClassFromString("LSApplicationWorkspace") as? NSObject.Type {
+        let defaultSel = NSSelectorFromString("defaultWorkspace")
+        let openSel = NSSelectorFromString("openApplicationWithBundleID:")
+        if workspaceClass.responds(to: defaultSel),
+           let workspace = workspaceClass.perform(defaultSel)?.takeUnretainedValue() as? NSObject,
+           workspace.responds(to: openSel) {
+            _ = workspace.perform(openSel, with: bundleID)
+            return true
+        }
+    }
+    return false
 }

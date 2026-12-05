@@ -107,6 +107,7 @@ enum Core {
         let version: String?
         let expires: String?
         let memory_limit: Bool?
+        let url_scheme: String?
     }
 
     struct UnpackedApp: Decodable {
@@ -115,6 +116,7 @@ enum Core {
         let version: String?
         let executable: String?
         let app_path: String?
+        let url_scheme: String?
     }
 
     struct JITActivationResult: Decodable {

@@ -77,10 +77,12 @@ struct InstalledApp: Codable, Identifiable {
     var jitScriptName: String = "universal.js"
     var containerDir: String?
     var executableName: String?
+    var appPath: String?
+    var urlScheme: String?
 
     enum CodingKeys: String, CodingKey {
         case bundleID, name, version, expires, ipa, options
-        case target, autoJITOnLaunch, jitScriptName, containerDir, executableName
+        case target, autoJITOnLaunch, jitScriptName, containerDir, executableName, appPath, urlScheme
     }
 
     init(
@@ -94,7 +96,9 @@ struct InstalledApp: Codable, Identifiable {
         autoJITOnLaunch: Bool = false,
         jitScriptName: String = "universal.js",
         containerDir: String? = nil,
-        executableName: String? = nil
+        executableName: String? = nil,
+        appPath: String? = nil,
+        urlScheme: String? = nil
     ) {
         self.bundleID = bundleID
         self.name = name
@@ -107,6 +111,8 @@ struct InstalledApp: Codable, Identifiable {
         self.jitScriptName = jitScriptName
         self.containerDir = containerDir
         self.executableName = executableName
+        self.appPath = appPath
+        self.urlScheme = urlScheme
     }
 
     init(from decoder: Decoder) throws {
@@ -122,6 +128,8 @@ struct InstalledApp: Codable, Identifiable {
         jitScriptName = try c.decodeIfPresent(String.self, forKey: .jitScriptName) ?? "universal.js"
         containerDir = try c.decodeIfPresent(String.self, forKey: .containerDir)
         executableName = try c.decodeIfPresent(String.self, forKey: .executableName)
+        appPath = try c.decodeIfPresent(String.self, forKey: .appPath)
+        urlScheme = try c.decodeIfPresent(String.self, forKey: .urlScheme)
     }
 }
 

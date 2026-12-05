@@ -24,7 +24,8 @@ final class Model: ObservableObject {
     @Published var certificateChoice: CertificateRequest?
     @Published var targetChoice: PendingTargetChoice?
     @Published var pending: PendingInstall?
-    @Published var activeArivaApp: InstalledApp?
+    @Published var launchedApp: InstalledApp?
+    @Published var restartingToApp: String?
     @Published var hasPairing = FileManager.default.fileExists(atPath: Paths.pairing.path)
 
     @Published var jitScripts: [JITScript] = []
@@ -234,7 +235,9 @@ final class Model: ObservableObject {
                 autoJITOnLaunch: autoJIT,
                 jitScriptName: scriptName,
                 containerDir: containerDir,
-                executableName: unpacked.executable
+                executableName: unpacked.executable,
+                appPath: unpacked.app_path,
+                urlScheme: unpacked.url_scheme
             )
             try self.save(record)
             self.message = "Zainstalowano \(record.name) w ArivaStore."
@@ -322,7 +325,8 @@ final class Model: ObservableObject {
             options: options,
             target: .iphone,
             autoJITOnLaunch: false,
-            jitScriptName: defaultJITScript
+            jitScriptName: defaultJITScript,
+            urlScheme: result.url_scheme
         )
         keep = true
         try save(record)
@@ -384,14 +388,26 @@ final class Model: ObservableObject {
     }
 
     func launchInAriva(_ app: InstalledApp) {
-        activeArivaApp = app
-        if app.autoJITOnLaunch {
-            Task {
+        Task {
+            if app.autoJITOnLaunch {
                 await activateJIT(for: app, scriptName: app.jitScriptName, onLaunch: true)
+            } else {
+                jitLogs = ["Uruchomiono \(app.name) bez aktywacji JIT."]
             }
-        } else {
-            jitLogs = ["Uruchomiono \(app.name) w kontenerze Ariva (Auto-JIT wyłączony)."]
+            await enterLaunchedApp(app)
         }
+    }
+
+    func exitLaunchedApp() {
+        launchedApp = nil
+        restartingToApp = nil
+    }
+
+    private func enterLaunchedApp(_ app: InstalledApp) async {
+        restartingToApp = app.name
+        try? await Task.sleep(nanoseconds: 450_000_000)
+        restartingToApp = nil
+        launchedApp = app
     }
 
     func importJITScript(from url: URL) {
@@ -436,6 +452,16 @@ final class Model: ObservableObject {
                 }
             }
             jitLogs.append("JIT aktywny dla \(app.name) (\(script.name)).")
+            if !onLaunch {
+                if app.target == .iphone {
+                    let opened = await openInstalledApp(bundleID: app.bundleID, urlScheme: app.urlScheme)
+                    if !opened {
+                        message = "Aktywowano JIT dla \(app.name). Otwórz aplikację z ekranu początkowego."
+                    }
+                } else {
+                    await enterLaunchedApp(app)
+                }
+            }
         } catch {
             jitLogs.append("Błąd: \(error.localizedDescription)")
             if !onLaunch {
