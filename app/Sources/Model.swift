@@ -14,7 +14,6 @@ final class Model: ObservableObject {
     @AppStorage("increasedMemoryLimit") var increasedMemoryLimit = true
     @AppStorage("autoJITDefault") var autoJITDefault = true
     @AppStorage("defaultJITScript") var defaultJITScript = "universal.js"
-    @AppStorage("launcherWebURL") var launcherWebURL = ""
 
     @Published var catalogs: [URL: Source] = [:]
     @Published var installed: [InstalledApp] = []
@@ -391,7 +390,7 @@ final class Model: ObservableObject {
         try? JSONEncoder().encode(installed).write(to: Paths.installed, options: .atomic)
     }
 
-    // MARK: Zimny start aplikacji w Ariva przez stronę przekierowania (bez Skrótów)
+    // MARK: Zimny start aplikacji w Ariva przez natywny launcher iOS (bez serwera HTTP i bez Skrótów)
 
     func setAutoJIT(for app: InstalledApp, enabled: Bool) {
         guard let idx = installed.firstIndex(where: { $0.id == app.id }) else { return }
@@ -407,39 +406,92 @@ final class Model: ObservableObject {
 
     func launchInAriva(_ app: InstalledApp) {
         run("Przygotowanie uruchomienia \(app.name)…") {
-            try await self.signAndColdBootViaWebpage(app)
+            try await self.signAndColdBootNatively(app)
         }
+    }
+
+    private func decodeHexData(_ hex: String) -> Data? {
+        let chars = Array(hex.utf8)
+        guard chars.count % 2 == 0, !chars.isEmpty else { return nil }
+        var data = Data(capacity: chars.count / 2)
+        var i = 0
+        while i < chars.count {
+            let pair = String(decoding: chars[i..<(i + 2)], as: UTF8.self)
+            guard let byte = UInt8(pair, radix: 16) else { return nil }
+            data.append(byte)
+            i += 2
+        }
+        return data
     }
 
     private func signGuestAppIfNeeded(_ app: InstalledApp) async throws {
         guard let appURL = GuestBinaryLoader.resolveAppURL(for: app) else {
             throw CoreError(message: "Nie znaleziono rozpakowanego pakietu .app dla \(app.name).")
         }
-        let exeURL = GuestBinaryLoader.executableURL(for: app)
-        let isDylib = exeURL.map { GuestBinaryLoader.isMachODylib(at: $0) } ?? false
-        let hasProvision = FileManager.default.fileExists(atPath: appURL.appendingPathComponent("embedded.mobileprovision").path)
+        guard let exeURL = GuestBinaryLoader.executableURL(for: app) else {
+            throw CoreError(message: "Brak pliku wykonywalnego w pakiecie \(app.name).app.")
+        }
 
-        if !app.signedWithCert || !isDylib || !hasProvision {
-            if teamID == nil {
-                guard let password = Keychain.load(), !email.isEmpty else {
-                    throw CoreError(message: "Zaloguj się na Apple ID w Ustawieniach, aby podpisać plik .app certyfikatem.")
+        let isDylib = GuestBinaryLoader.isMachODylib(at: exeURL)
+        var sigError: NSString?
+        let sigValid = app.signedWithCert && isDylib && ArivaSecuritySigner.verifyExecutableSignature(atPath: exeURL.path, errorMessage: &sigError)
+        if sigValid {
+            return
+        }
+
+        if teamID == nil {
+            guard let password = Keychain.load(), !email.isEmpty else {
+                throw CoreError(message: "Zaloguj się na Apple ID w Ustawieniach, aby podpisać plik .app certyfikatem.")
+            }
+            busy = "Logowanie…"
+            try await signIn(password: password)
+        }
+
+        busy = "Konwersja i podpisywanie \(app.name).app certyfikatem…"
+        let req: [String: Any] = [
+            "app_path": appURL.path,
+            "data_dir": Paths.signing.path,
+        ]
+        let signRes = try await Core.signGuestApp(req)
+
+        if let ownTeam = ArivaSecuritySigner.ownTeamIdentifier(),
+           let certTeam = signRes.team_id,
+           ownTeam != certTeam {
+            throw CoreError(message: "Zalogowane Apple ID ma inny Team ID (\(certTeam)) niż zainstalowana ArivaStore (\(ownTeam)). Użyj tego samego Apple ID lub włącz JIT.")
+        }
+
+        guard let p12Hex = signRes.p12_hex,
+              let p12Data = decodeHexData(p12Hex),
+              let p12Pass = signRes.password else {
+            throw CoreError(message: "Rdzeń nie zwrócił certyfikatu podpisującego PKCS#12.")
+        }
+
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                var nsErr: NSError?
+                let ok = ArivaSecuritySigner.signGuestBundle(at: appURL, p12Data: p12Data, password: p12Pass, error: &nsErr)
+                if ok {
+                    continuation.resume()
+                } else {
+                    continuation.resume(throwing: nsErr ?? CoreError(message: "Nie udało się podpisać pakietu .app."))
                 }
-                busy = "Logowanie…"
-                try await signIn(password: password)
             }
-            busy = "Konwersja i podpisywanie \(app.name).app certyfikatem…"
-            var req = optionalDeviceRequest()
-            req["app_path"] = appURL.path
-            _ = try await Core.signGuestApp(req)
-            if let idx = installed.firstIndex(where: { $0.id == app.id }) {
-                installed[idx].signedWithCert = true
-                installed[idx].appPath = appURL.path
-                try? JSONEncoder().encode(installed).write(to: Paths.installed, options: .atomic)
-            }
+        }
+
+        var verifyErr: NSString?
+        guard ArivaSecuritySigner.verifyExecutableSignature(atPath: exeURL.path, errorMessage: &verifyErr) else {
+            let detail = verifyErr as String? ?? "nieznany błąd"
+            throw CoreError(message: "Podpis \(app.name).app został odrzucony przez iOS: \(detail)")
+        }
+
+        if let idx = installed.firstIndex(where: { $0.id == app.id }) {
+            installed[idx].signedWithCert = true
+            installed[idx].appPath = appURL.path
+            try? JSONEncoder().encode(installed).write(to: Paths.installed, options: .atomic)
         }
     }
 
-    private func buildColdBootSchemeURL(for app: InstalledApp) -> String {
+    private func buildColdBootSchemeURL(for app: InstalledApp) -> URL {
         var comps = URLComponents()
         comps.scheme = "arivastore"
         comps.host = "start"
@@ -448,59 +500,32 @@ final class Model: ObservableObject {
             URLQueryItem(name: "jit", value: app.autoJITOnLaunch ? "1" : "0"),
             URLQueryItem(name: "script", value: app.jitScriptIdOrDefault),
         ]
-        return comps.url?.absoluteString ?? "arivastore://start"
+        return comps.url ?? URL(string: "arivastore://start")!
     }
 
-    private func signAndColdBootViaWebpage(_ app: InstalledApp) async throws {
+    private func signAndColdBootNatively(_ app: InstalledApp) async throws {
         try await signGuestAppIfNeeded(app)
+        busy = "Uruchamianie \(app.name)…"
 
-        // Zapisujemy dane startowe dla `main.swift` przed otwarciem strony i zamknięciem ArivaStore.
+        // Zapisujemy wybraną aplikację przed wywołaniem natywnego launchera iOS (`LSApplicationWorkspace`),
+        // który zamyka obecny proces i startuje ArivaStore na świeżo prosto do docelowego .app.
         PendingColdBoot.save(
             appName: app.name,
             jit: app.autoJITOnLaunch,
             scriptName: app.jitScriptIdOrDefault,
-            ttlSeconds: 30
+            ttlSeconds: 45
         )
+        let launchURL = buildColdBootSchemeURL(for: app)
 
-        let schemeURL = buildColdBootSchemeURL(for: app)
-        let customBase = launcherWebURL.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        let bgTask = UIApplication.shared.beginBackgroundTask(withName: "ArivaColdBoot")
-        defer {
-            if bgTask != .invalid {
-                UIApplication.shared.endBackgroundTask(bgTask)
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            ArivaNativeLauncher.relaunchAriva(with: launchURL) { success, errMsg in
+                if success {
+                    continuation.resume()
+                } else {
+                    continuation.resume(throwing: CoreError(message: errMsg ?? "Nie udało się uruchomić natywnego launchera iOS."))
+                }
             }
         }
-
-        if !customBase.isEmpty, var comps = URLComponents(string: customBase) {
-            comps.queryItems = [
-                URLQueryItem(name: "app", value: app.name),
-                URLQueryItem(name: "jit", value: app.autoJITOnLaunch ? "1" : "0"),
-                URLQueryItem(name: "script", value: app.jitScriptIdOrDefault),
-            ]
-            if let url = comps.url, await UIApplication.shared.open(url) {
-                try? await Task.sleep(nanoseconds: 350_000_000)
-                exit(0)
-            }
-        }
-
-        let servedBox = ServedFlag()
-        let pageURL = try await LocalLaunchServer.shared.start(appName: app.name, schemeURL: schemeURL) {
-            servedBox.mark()
-        }
-
-        guard await UIApplication.shared.open(pageURL) else {
-            LocalLaunchServer.shared.stop()
-            throw CoreError(message: "Nie udało się otworzyć strony przekierowania w Safari.")
-        }
-
-        // Czekamy aż Safari pobierze `launch.html` z lokalnego serwera (max ~1.2s), potem zamykamy ArivaStore.
-        for _ in 0..<24 {
-            if servedBox.isDone { break }
-            try? await Task.sleep(nanoseconds: 50_000_000)
-        }
-        try? await Task.sleep(nanoseconds: 180_000_000)
-        exit(0)
     }
 
     func importJITScript(from url: URL) {
@@ -567,20 +592,5 @@ final class Model: ObservableObject {
 private extension InstalledApp {
     var jitScriptIdOrDefault: String {
         jitScriptName.isEmpty ? "universal.js" : jitScriptName
-    }
-}
-
-private final class ServedFlag: @unchecked Sendable {
-    private let lock = NSLock()
-    private var done = false
-    func mark() {
-        lock.lock()
-        done = true
-        lock.unlock()
-    }
-    var isDone: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return done
     }
 }

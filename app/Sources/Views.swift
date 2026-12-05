@@ -375,14 +375,10 @@ struct SettingsView: View {
                             Text(script.name).tag(script.name)
                         }
                     }
-                    TextField("Własna strona przekierowania (puste = wbudowana)", text: model.$launcherWebURL)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
                 } header: {
                     Text("Debugger Ariva i Auto-JIT")
                 } footer: {
-                    Text("Gdy włączone, aplikacje uruchamiane wewnątrz Ariva otrzymują JIT automatycznie i startują w lekkim trybie bez GUI Arivy.")
+                    Text("Gdy włączone, aplikacje uruchamiane wewnątrz Ariva otrzymują JIT automatycznie i startują przez natywny launcher iOS bez GUI Arivy.")
                 }
 
                 Section {

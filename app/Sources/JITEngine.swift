@@ -115,6 +115,9 @@ enum JITEngine {
                     var req = deviceRequest ?? [:]
                     req["bundle_id"] = app.bundleID
                     req["mode"] = app.target == .ariva ? "in-app-debugger" : "remote-debugserver"
+                    if app.target == .ariva || onLaunch {
+                        req["pid"] = Int(ProcessInfo.processInfo.processIdentifier)
+                    }
                     if req["device_ip"] == nil { req["device_ip"] = ip }
                     if req["rp_port"] == nil { req["rp_port"] = port }
                     do {

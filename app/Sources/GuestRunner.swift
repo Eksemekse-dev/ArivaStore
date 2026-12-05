@@ -5,6 +5,39 @@ import ObjectiveC.runtime
 import SwiftUI
 import UIKit
 
+/// Zapisuje cel zimnego startu na dysku przed natywnym przeładowaniem ArivaStore,
+/// aby `main.swift` uruchomił wybraną aplikację zamiast GUI ArivaStore.
+enum PendingColdBoot {
+    private static let key = "ArivaPendingColdBoot"
+
+    static func save(appName: String, jit: Bool, scriptName: String, ttlSeconds: TimeInterval = 45) {
+        let payload: [String: Any] = [
+            "appName": appName,
+            "jit": jit,
+            "scriptName": scriptName,
+            "expiresAt": Date().timeIntervalSince1970 + ttlSeconds
+        ]
+        UserDefaults.standard.set(payload, forKey: key)
+        UserDefaults.standard.synchronize()
+    }
+
+    static func consumeValid() -> GuestLaunchRequest? {
+        guard let payload = UserDefaults.standard.dictionary(forKey: key) else { return nil }
+        UserDefaults.standard.removeObject(forKey: key)
+        UserDefaults.standard.synchronize()
+
+        guard let appName = payload["appName"] as? String, !appName.isEmpty,
+              let expiresAt = payload["expiresAt"] as? TimeInterval,
+              Date().timeIntervalSince1970 <= expiresAt else {
+            return nil
+        }
+
+        let jit = payload["jit"] as? Bool
+        let scriptName = payload["scriptName"] as? String
+        return GuestLaunchRequest(appName: appName, jit: jit, scriptName: scriptName)
+    }
+}
+
 struct GuestLaunchRequest: Equatable {
     let appName: String
     let jit: Bool?
@@ -193,10 +226,30 @@ enum GuestBinaryLoader {
             return "Plik \(app.name).app wymaga ponownego podpisania w ArivaStore (nie został jeszcze przekonwertowany na dylib)."
         }
 
+        let exePath = exeURL.resolvingSymlinksInPath().path
+        var sigError: NSString?
+        if !ArivaSecuritySigner.verifyExecutableSignature(atPath: exePath, errorMessage: &sigError) {
+            let detail = sigError as String? ?? "nieznany błąd podpisu"
+            return "Podpis pliku .app nie przeszedł walidacji jądra (\(detail)). Otwórz Ustawienia, zaloguj się na to samo Apple ID co ArivaStore i spróbuj ponownie."
+        }
+
+        // Izolujemy HOME/TMPDIR do kontenera wybranej aplikacji, aby nie nadpisywała danych ArivaStore.
+        if let containerDir = app.containerDir {
+            let dataHome = Paths.arivaApps.appendingPathComponent(containerDir).appendingPathComponent("Data", isDirectory: true)
+            let fm = FileManager.default
+            for sub in ["Documents", "Library/Caches", "Library/Preferences", "tmp"] {
+                try? fm.createDirectory(at: dataHome.appendingPathComponent(sub, isDirectory: true), withIntermediateDirectories: true)
+            }
+            let homePath = dataHome.resolvingSymlinksInPath().path
+            let tmpPath = dataHome.appendingPathComponent("tmp", isDirectory: true).resolvingSymlinksInPath().path + "/"
+            setenv("HOME", homePath, 1)
+            setenv("CFFIXED_USER_HOME", homePath, 1)
+            setenv("TMPDIR", tmpPath, 1)
+        }
+
         // Podmieniamy Bundle.main na docelowy pakiet .app zanim uruchomimy kod aplikacji.
         GuestBundleProxy.install(bundle: bundle)
 
-        let exePath = exeURL.resolvingSymlinksInPath().path
         guard let handle = dlopen(exePath, RTLD_NOW | RTLD_GLOBAL) else {
             let reason = dlerror().map { String(cString: $0) } ?? "nieznany błąd dlopen"
             return "Błąd ładowania .app (wymagany podpis certyfikatem): \(reason)"

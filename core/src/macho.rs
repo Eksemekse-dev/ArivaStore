@@ -7,7 +7,11 @@ const FAT_MAGIC: u32 = 0xcafe_babe;
 const MH_EXECUTE: u32 = 2;
 const MH_DYLIB: u32 = 6;
 const MH_PIE: u32 = 0x0020_0000;
+const MH_NO_REEXPORTED_DYLIBS: u32 = 0x0010_0000;
 const LC_ID_DYLIB: u32 = 0xd;
+const LC_LOAD_DYLINKER: u32 = 0xe;
+const LC_REEXPORT_DYLIB: u32 = 0x8000_001f;
+const LC_RPATH: u32 = 0x8000_001c;
 const LC_MAIN: u32 = 0x8000_0028;
 const CPU_ARM64: u32 = 0x0100_000c;
 const LC_SEGMENT_64: u32 = 0x19;
@@ -197,6 +201,25 @@ fn le64(data: &[u8], at: usize) -> Result<u64, String> {
     Ok(u64::from_le_bytes(bytes.try_into().map_err(|_| BROKEN)?))
 }
 
+/// Zamienia `@executable_path` na `@loader_path` w LC_RPATH / LC_LOAD_DYLIB bez zmiany rozmiaru komendy.
+fn rewrite_exec_path_to_loader_path(slice: &mut [u8], at: usize, size: usize) -> Result<(), String> {
+    let str_offset = le(slice, at + 8)? as usize;
+    if str_offset >= size || at + size > slice.len() {
+        return Ok(());
+    }
+    let field = &mut slice[at + str_offset..at + size];
+    let end = field.iter().position(|&b| b == 0).unwrap_or(field.len());
+    const EXEC_PREFIX: &[u8] = b"@executable_path";
+    const LOADER_PREFIX: &[u8] = b"@loader_path";
+    if end >= EXEC_PREFIX.len() && &field[..EXEC_PREFIX.len()] == EXEC_PREFIX {
+        let rest_len = end - EXEC_PREFIX.len();
+        field[..LOADER_PREFIX.len()].copy_from_slice(LOADER_PREFIX);
+        field.copy_within(EXEC_PREFIX.len()..end, LOADER_PREFIX.len());
+        field[LOADER_PREFIX.len() + rest_len..].fill(0);
+    }
+    Ok(())
+}
+
 fn convert_slice_to_dylib(slice: &mut [u8], install_name: &str) -> Result<Option<u64>, String> {
     if le(slice, 0)? != MH_MAGIC_64 {
         return Err(BROKEN.into());
@@ -208,14 +231,15 @@ fn convert_slice_to_dylib(slice: &mut [u8], install_name: &str) -> Result<Option
         put(slice, 12, MH_DYLIB);
     }
     let flags = le(slice, 24)?;
-    put(slice, 24, flags & !MH_PIE);
+    put(slice, 24, (flags & !MH_PIE) | MH_NO_REEXPORTED_DYLIBS);
 
     let mut entry_offset: Option<u64> = None;
     let mut main_cmd: Option<(usize, usize)> = None;
+    let mut dylinker_cmd: Option<(usize, usize)> = None;
     let mut has_id_dylib = false;
     let mut limit = slice.len();
 
-    for (kind, at, _size) in commands(slice)? {
+    for (kind, at, size) in commands(slice)? {
         if kind == LC_SEGMENT_64 {
             if slice.get(at + 8..at + 18) == Some(b"__PAGEZERO") {
                 slice[at + 8..at + 24].copy_from_slice(b"__ARIVAPZ\0\0\0\0\0\0\0");
@@ -236,9 +260,16 @@ fn convert_slice_to_dylib(slice: &mut [u8], install_name: &str) -> Result<Option
             }
         } else if kind == LC_MAIN {
             entry_offset = Some(le64(slice, at + 8)?);
-            main_cmd = Some((at, _size));
+            main_cmd = Some((at, size));
         } else if kind == LC_ID_DYLIB {
             has_id_dylib = true;
+        } else if kind == LC_LOAD_DYLINKER {
+            dylinker_cmd = Some((at, size));
+        } else if matches!(
+            kind,
+            LC_RPATH | LC_LOAD_DYLIB | LC_LOAD_WEAK_DYLIB | LC_REEXPORT_DYLIB
+        ) {
+            rewrite_exec_path_to_loader_path(slice, at, size)?;
         }
     }
 
@@ -279,6 +310,18 @@ fn convert_slice_to_dylib(slice: &mut [u8], install_name: &str) -> Result<Option
             let count = le(slice, 16)?;
             put(slice, 16, count + 1);
             put(slice, 20, (used + sz) as u32);
+        } else if let Some((dl_at, dl_size)) = dylinker_cmd {
+            if dl_size >= 26 {
+                let max_name = dl_size - 24 - 1;
+                let short_name = &install_name.as_bytes()[..install_name.len().min(max_name)];
+                put(slice, dl_at, LC_ID_DYLIB);
+                put(slice, dl_at + 8, 24);
+                put(slice, dl_at + 12, 2);
+                put(slice, dl_at + 16, 0x1_0000);
+                put(slice, dl_at + 20, 0x1_0000);
+                slice[dl_at + 24..dl_at + dl_size].fill(0);
+                slice[dl_at + 24..dl_at + 24 + short_name.len()].copy_from_slice(short_name);
+            }
         }
     }
 

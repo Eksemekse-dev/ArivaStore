@@ -93,7 +93,7 @@ func ownCertificateSerials() -> Set<String> {
 }
 
 
-/// Otwiera docelową aplikację po aktywacji JIT w klasycznym sideloadingu.
+/// Otwiera docelową aplikację natywnym launcherem iOS po aktywacji JIT w klasycznym sideloadingu.
 @MainActor
 func openInstalledApp(bundleID: String, urlScheme: String?) async -> Bool {
     let knownSchemes: [String: String] = [
@@ -104,21 +104,15 @@ func openInstalledApp(bundleID: String, urlScheme: String?) async -> Bool {
         "org.provenance-emu.provenance": "provenance",
         "com.libretro.RetroArch": "retroarch",
     ]
-    let candidates = [urlScheme, knownSchemes[bundleID]].compactMap { $0 }.filter { !$0.isEmpty }
-    for scheme in candidates {
-        if let url = URL(string: "\(scheme)://"), await UIApplication.shared.open(url) {
-            return true
+    let schemeURL = [urlScheme, knownSchemes[bundleID]]
+        .compactMap { $0 }
+        .filter { !$0.isEmpty }
+        .compactMap { URL(string: "\($0)://") }
+        .first
+
+    return await withCheckedContinuation { continuation in
+        ArivaNativeLauncher.openApp(withBundleIdentifier: bundleID, url: schemeURL) { success in
+            continuation.resume(returning: success)
         }
     }
-    if let workspaceClass = NSClassFromString("LSApplicationWorkspace") as? NSObject.Type {
-        let defaultSel = NSSelectorFromString("defaultWorkspace")
-        let openSel = NSSelectorFromString("openApplicationWithBundleID:")
-        if workspaceClass.responds(to: defaultSel),
-           let workspace = workspaceClass.perform(defaultSel)?.takeUnretainedValue() as? NSObject,
-           workspace.responds(to: openSel) {
-            _ = workspace.perform(openSel, with: bundleID)
-            return true
-        }
-    }
-    return false
 }

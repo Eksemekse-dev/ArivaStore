@@ -209,7 +209,12 @@ impl Device {
         .map_err(|e| format!("Instalacja nieudana: {e}"))
     }
 
-    pub async fn activate_jit(&mut self, bundle_id: &str, mode: &str) -> Result<Value, String> {
+    pub async fn activate_jit(
+        &mut self,
+        bundle_id: &str,
+        mode: &str,
+        pid: Option<u32>,
+    ) -> Result<Value, String> {
         match self {
             Device::Lockdown(provider) => {
                 let info = timed("Lockdown", IdeviceInfo::from_device(provider)).await?;
@@ -237,10 +242,19 @@ impl Device {
                     if let Ok(mut stream) = timed("DebugProxy", adapter.connect(port)).await {
                         let _ = write_all_raw(&mut stream, &gdb_packet("QStartNoAckMode")).await;
                         let _ = tokio::time::timeout(
-                            Duration::from_millis(600),
+                            Duration::from_millis(450),
                             read_some_raw(&mut stream),
                         )
                         .await;
+                        if let Some(target_pid) = pid {
+                            let attach_cmd = format!("vAttach;{target_pid:x}");
+                            let _ = write_all_raw(&mut stream, &gdb_packet(&attach_cmd)).await;
+                            let _ = tokio::time::timeout(
+                                Duration::from_millis(650),
+                                read_some_raw(&mut stream),
+                            )
+                            .await;
+                        }
                         let _ = write_all_raw(&mut stream, &gdb_packet("D")).await;
                     }
                     Ok(json!({

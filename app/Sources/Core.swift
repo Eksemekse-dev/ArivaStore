@@ -122,6 +122,10 @@ enum Core {
     struct SignGuestResult: Decodable {
         let signed: Bool
         let app_path: String?
+        let team_id: String?
+        let serial: String?
+        let p12_hex: String?
+        let password: String?
     }
 
     struct JITActivationResult: Decodable {

@@ -21,7 +21,8 @@ use isideload::{
         devices::DevicesApi,
     },
     sideload::{
-        SideloaderBuilder, TeamSelection, builder::MaxCertsBehavior, sideloader::Sideloader,
+        SideloaderBuilder, TeamSelection, builder::MaxCertsBehavior,
+        cert_identity::CertificateIdentity, sideloader::Sideloader,
     },
     util::{
         callbacks::{ExtensionsBehaviorCallbackBox, MaxCertsCallbackBox},
@@ -97,6 +98,17 @@ struct UnpackRequest {
 struct SignGuestAppRequest {
     app_path: PathBuf,
     #[serde(default)]
+    data_dir: Option<PathBuf>,
+}
+
+#[derive(Deserialize)]
+struct ActivateJitRequest {
+    bundle_id: String,
+    #[serde(default)]
+    mode: String,
+    #[serde(default)]
+    pid: Option<u32>,
+    #[serde(default)]
     pairing_path: Option<PathBuf>,
     #[serde(default)]
     device_ip: String,
@@ -106,19 +118,10 @@ struct SignGuestAppRequest {
     fallback_ips: Vec<String>,
 }
 
-#[derive(Deserialize)]
-struct ActivateJitRequest {
-    bundle_id: String,
-    #[serde(default)]
-    mode: String,
-    #[serde(default)]
-    pairing_path: Option<PathBuf>,
-    #[serde(default)]
-    device_ip: String,
-    #[serde(default)]
-    rp_port: u16,
-    #[serde(default)]
-    fallback_ips: Vec<String>,
+#[derive(Clone)]
+struct SessionMeta {
+    data_dir: PathBuf,
+    email: String,
 }
 
 fn runtime() -> &'static Runtime {
@@ -134,6 +137,11 @@ fn runtime() -> &'static Runtime {
 fn session() -> &'static Mutex<Option<Store>> {
     static SESSION: OnceLock<Mutex<Option<Store>>> = OnceLock::new();
     SESSION.get_or_init(|| Mutex::new(None))
+}
+
+fn session_meta() -> &'static Mutex<Option<SessionMeta>> {
+    static META: OnceLock<Mutex<Option<SessionMeta>>> = OnceLock::new();
+    META.get_or_init(|| Mutex::new(None))
 }
 
 fn respond(result: Result<Value, String>) -> *mut c_char {
@@ -260,6 +268,10 @@ async fn login(req: LoginRequest, callback: AskFn, ctx: Ctx) -> Result<Value, St
         .map_err(|e| format!("Nie można pobrać zespołu: {e}"))?;
     let result = json!({ "team_id": team.team_id, "team_name": team.name });
     *session().lock().await = Some(store);
+    *session_meta().lock().await = Some(SessionMeta {
+        data_dir: req.data_dir,
+        email: req.email,
+    });
     Ok(result)
 }
 
@@ -388,7 +400,10 @@ pub unsafe extern "C" fn ariva_login(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn ariva_logout() {
-    runtime().block_on(async { *session().lock().await = None });
+    runtime().block_on(async {
+        *session().lock().await = None;
+        *session_meta().lock().await = None;
+    });
 }
 
 /// # Safety
@@ -498,46 +513,41 @@ async fn sign_guest_app(req: SignGuestAppRequest) -> Result<Value, String> {
     let store = guard
         .as_mut()
         .ok_or("Zaloguj się na Apple ID w Ustawieniach, aby podpisać plik .app certyfikatem.")?;
-    let team = store.get_team().await.map_err(|e| e.to_string())?;
-
-    let udid = if let Some(pairing_path) = req.pairing_path.as_ref().filter(|p| p.exists()) {
-        let ip = if req.device_ip.is_empty() { "10.7.0.1" } else { &req.device_ip };
-        let port = if req.rp_port == 0 { 49152 } else { req.rp_port };
-        let mut device = device::Device::connect(pairing_path, ip, port, &req.fallback_ips).await?;
-        let dinfo = device.info().await?;
-        let _ = store
-            .get_dev_session()
-            .ensure_device_registered(&team, &dinfo.name, &dinfo.udid, None)
-            .await;
-        Some(dinfo.udid)
-    } else {
-        None
-    };
-
-    let (signed_app, _) = store
-        .sign_app(
-            req.app_path.clone(),
-            Some(team),
-            false,
-            Some(|_: f32| async {}),
-            None,
-            udid.as_deref(),
-        )
+    let meta = session_meta()
+        .lock()
         .await
-        .map_err(|e| format!("Podpisywanie pliku .app nieudane: {e}"))?;
+        .clone()
+        .ok_or("Brak danych sesji logowania. Zaloguj się ponownie w Ustawieniach.")?;
+    let data_dir = req.data_dir.unwrap_or(meta.data_dir);
+    let storage = FsStorage::new(data_dir);
+    let team = store.get_team().await.map_err(|e| e.to_string())?;
+    let max_certs: MaxCertsBehavior<MaxCertsCallbackBox> = MaxCertsBehavior::Error;
+    let cert_identity = CertificateIdentity::retrieve(
+        "ArivaStore",
+        &meta.email,
+        store.get_dev_session(),
+        &team,
+        &storage,
+        &max_certs,
+    )
+    .await
+    .map_err(|e| format!("Nie można pobrać certyfikatu podpisującego: {e}"))?;
 
-    if signed_app != req.app_path {
-        let backup = req.app_path.with_extension("app.bak");
-        let _ = std::fs::remove_dir_all(&backup);
-        std::fs::rename(&req.app_path, &backup).map_err(|e| e.to_string())?;
-        if let Err(e) = std::fs::rename(&signed_app, &req.app_path) {
-            let _ = std::fs::rename(&backup, &req.app_path);
-            return Err(format!("Nie można zapisać podpisanego .app: {e}"));
-        }
-        let _ = std::fs::remove_dir_all(&backup);
-    }
+    let password = "ariva";
+    let p12 = cert_identity
+        .as_p12(password)
+        .await
+        .map_err(|e| format!("Błąd eksportu certyfikatu .p12: {e}"))?;
+    let p12_hex: String = p12.iter().map(|b| format!("{b:02x}")).collect();
 
-    Ok(json!({ "signed": true, "app_path": req.app_path.to_string_lossy() }))
+    Ok(json!({
+        "signed": true,
+        "app_path": req.app_path.to_string_lossy(),
+        "team_id": team.team_id,
+        "serial": cert_identity.get_serial_number(),
+        "p12_hex": p12_hex,
+        "password": password,
+    }))
 }
 
 /// # Safety
@@ -573,7 +583,7 @@ pub unsafe extern "C" fn ariva_activate_jit(request: *const c_char) -> *mut c_ch
                     &req.fallback_ips,
                 )
                 .await?;
-                device.activate_jit(&req.bundle_id, &req.mode).await
+                device.activate_jit(&req.bundle_id, &req.mode, req.pid).await
             } else if req.mode == "in-app-debugger" {
                 Ok(json!({
                     "bundle_id": req.bundle_id,
