@@ -504,13 +504,7 @@ static NSError *signSingleFileAtomic(NSURL *fileURL, NSDictionary *parameters) {
         return NO;
     }
 
-    // Bezpieczna weryfikacja przez Security.framework (bez wywoływania zablokowanego sandboxem fcntl)
-    NSURL *fileURL = [NSURL fileURLWithPath:path];
-    SecStaticCodeRef staticCode = NULL;
-    OSStatus status = SecStaticCodeCreateWithPath((__bridge CFURLRef)fileURL, kSecCSDefaultFlags, &staticCode);
-    if (status == errSecSuccess && staticCode) {
-        CFRelease(staticCode);
-    }
+
 
     return YES;
 }
