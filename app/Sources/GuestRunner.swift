@@ -249,11 +249,11 @@ enum GuestBinaryLoader {
         // Podmieniamy Bundle.main na docelowy pakiet .app zanim uruchomimy kod aplikacji.
         GuestBundleProxy.install(bundle: bundle)
 
-        guard let handle = dlopen(exePath, RTLD_NOW | RTLD_GLOBAL) else {
-            let reason = dlerror().map { String(cString: $0) } ?? "nieznany błąd dlopen"
-            return "Błąd ładowania .app (wymagany podpis certyfikatem): \(reason)"
+        let handle = dlopen(exePath, RTLD_NOW | RTLD_GLOBAL)
+        if handle == nil {
+            let reason = dlerror().map { String(cString: /usr/bin/sh) } ?? "nieznany błąd dlopen"
+            return "Błąd ładowania .app: \(reason). Użyj JIT w Aktywatorze JIT, aby uruchomić aplikację bez błędu podpisu."
         }
-
         if let sym = dlsym(handle, "main") {
             let entry = unsafeBitCast(sym, to: EntryPointFn.self)
             let arg0 = strdup(exePath)
