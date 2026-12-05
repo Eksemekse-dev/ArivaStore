@@ -1,0 +1,256 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct StoreView: View {
+    @EnvironmentObject var model: Model
+    @State private var adding = false
+    @State private var address = ""
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if model.sources.isEmpty {
+                    Text("Dodaj źródło przyciskiem +, aby zobaczyć aplikacje.")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(model.sources, id: \.self) { url in
+                    Section {
+                        ForEach(model.catalogs[url]?.apps ?? []) { app in
+                            NavigationLink { AppDetailView(app: app) } label: { AppRow(app: app) }
+                        }
+                    } header: {
+                        HStack {
+                            Text(model.catalogs[url]?.name ?? url.host ?? url.absoluteString)
+                            Spacer()
+                            Button("Usuń", role: .destructive) { model.removeSource(url) }
+                                .font(.caption)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("ArivaStore")
+            .refreshable { await model.reload() }
+            .toolbar {
+                Button { adding = true } label: { Image(systemName: "plus") }
+                    .accessibilityLabel("Dodaj źródło")
+            }
+            .alert("Nowe źródło", isPresented: $adding) {
+                TextField("https://…/apps.json", text: $address)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                Button("Dodaj") { model.addSource(address); address = "" }
+                Button("Anuluj", role: .cancel) {}
+            }
+        }
+    }
+}
+
+private struct AppIcon: View {
+    let url: URL?
+    let size: CGFloat
+
+    var body: some View {
+        AsyncImage(url: url) { $0.resizable().scaledToFill() } placeholder: { Color.secondary.opacity(0.2) }
+            .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: size * 0.22))
+    }
+}
+
+private struct AppRow: View {
+    let app: StoreApp
+
+    var body: some View {
+        HStack(spacing: 12) {
+            AppIcon(url: app.iconURL, size: 48)
+            VStack(alignment: .leading) {
+                Text(app.name).font(.headline)
+                Text(app.subtitle ?? app.developerName ?? "")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+    }
+}
+
+private struct AppDetailView: View {
+    @EnvironmentObject var model: Model
+    let app: StoreApp
+
+    var body: some View {
+        List {
+            HStack(spacing: 16) {
+                AppIcon(url: app.iconURL, size: 80)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(app.name).font(.title2.bold())
+                    Text(app.developerName ?? "").foregroundStyle(.secondary)
+                    Text(app.latestVersion.map { "Wersja \($0)" } ?? "").font(.caption)
+                }
+            }
+            Button("Zainstaluj") { model.install(app) }
+                .disabled(model.busy != nil)
+            if let text = app.localizedDescription {
+                Text(text)
+            }
+        }
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+struct InstalledView: View {
+    @EnvironmentObject var model: Model
+    @State private var importing = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if model.installed.isEmpty {
+                    Text("Nic tu jeszcze nie ma. Zainstaluj coś ze sklepu albo z pliku IPA.")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(model.installed) { app in
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(app.name).font(.headline)
+                            if let expires = app.expires {
+                                Text(expires < Date() ? "Podpis wygasł" : "Ważne do \(expires.formatted(date: .abbreviated, time: .shortened))")
+                                    .font(.caption)
+                                    .foregroundStyle(expires < Date() ? .red : .secondary)
+                            }
+                        }
+                        Spacer()
+                        Button("Odśwież") { model.refresh(app) }
+                            .buttonStyle(.bordered)
+                            .disabled(model.busy != nil)
+                    }
+                    .swipeActions {
+                        Button("Zapomnij", role: .destructive) { model.forget(app) }
+                    }
+                }
+            }
+            .navigationTitle("Moje aplikacje")
+            .toolbar {
+                Button("Odśwież wszystko") { model.refreshAll() }
+                    .disabled(model.installed.isEmpty || model.busy != nil)
+                Button { importing = true } label: { Image(systemName: "doc.badge.plus") }
+                    .accessibilityLabel("Zainstaluj z pliku IPA")
+            }
+            .fileImporter(isPresented: $importing,
+                          allowedContentTypes: [UTType(filenameExtension: "ipa") ?? .data]) { result in
+                if case .success(let url) = result { model.installFile(url) }
+            }
+        }
+    }
+}
+
+struct SettingsView: View {
+    @EnvironmentObject var model: Model
+    @State private var password = ""
+    @State private var importing = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    if let team = model.teamID {
+                        LabeledContent("Zalogowano", value: model.email)
+                        LabeledContent("Zespół", value: team)
+                        Button("Wyloguj", role: .destructive) { model.logout() }
+                    } else {
+                        TextField("Apple ID (e-mail)", text: model.$email)
+                            .keyboardType(.emailAddress)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        SecureField("Hasło", text: $password)
+                        Button("Zaloguj") { model.login(password: password); password = "" }
+                            .disabled(model.email.isEmpty || password.isEmpty || model.busy != nil)
+                    }
+                } header: {
+                    Text("Apple ID")
+                } footer: {
+                    Text("Hasło trafia do pęku kluczy tego telefonu i do serwerów Apple. Najbezpieczniej użyć osobnego Apple ID.")
+                }
+
+                Section {
+                    LabeledContent("Plik parowania", value: model.hasPairing ? "Wczytany" : "Brak")
+                    Button("Importuj plik parowania") { importing = true }
+                    LabeledContent("IP urządzenia") {
+                        TextField("10.7.0.1", text: model.$deviceIP).multilineTextAlignment(.trailing)
+                    }
+                    LabeledContent("Port RPPairing") {
+                        TextField("49152", value: model.$rpPort, format: .number.grouping(.never))
+                            .multilineTextAlignment(.trailing)
+                            .keyboardType(.numberPad)
+                    }
+                    Button("Sprawdź połączenie") { model.testDevice() }
+                        .disabled(!model.hasPairing || model.busy != nil)
+                } header: {
+                    Text("Urządzenie")
+                } footer: {
+                    Text("Włącz LocalDevVPN. Od iOS 26.4 potrzebny jest plik RPPairing.")
+                }
+
+                Section {
+                    TextField("Serwer anisette (puste = domyślny)", text: model.$anisetteURL)
+                    TextField("X-Mme-Client-Info (puste = domyślny)", text: model.$clientInfo, axis: .vertical)
+                    TextField("User-Agent (puste = domyślny)", text: model.$userAgent, axis: .vertical)
+                    Toggle("Unieważniaj certyfikaty po osiągnięciu limitu", isOn: model.$allowRevoke)
+                } header: {
+                    Text("Zaawansowane")
+                } footer: {
+                    Text("Gdy Apple znów zmieni logowanie, wpisz nowe wartości (Client-Info i User-Agent razem), wyloguj się i zaloguj ponownie. Unieważnienie certyfikatu może zepsuć aplikacje z innych narzędzi do sideloadingu.")
+                }
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            }
+            .navigationTitle("Ustawienia")
+            .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
+                if case .success(let url) = result { model.importPairing(from: url) }
+            }
+        }
+    }
+}
+
+struct TwoFactorView: View {
+    @EnvironmentObject var model: Model
+    let request: TwoFactorRequest
+    @State private var code = ""
+
+    private func reply(_ value: TwoFactorReply) {
+        request.answer(value)
+        model.twoFactor = nil
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let error = request.params.lastError {
+                    Text(error).foregroundStyle(.red)
+                }
+                Section("Kod weryfikacyjny") {
+                    TextField("000000", text: $code)
+                        .keyboardType(.numberPad)
+                        .textContentType(.oneTimeCode)
+                    Button("Potwierdź") { reply(.code(code.trimmingCharacters(in: .whitespaces))) }
+                        .disabled(code.isEmpty)
+                }
+                Section("Nie dostałeś kodu?") {
+                    if !request.params.unknown {
+                        Button("Wyślij ponownie") { reply(.resend) }
+                    }
+                    if request.params.sms || request.params.unknown {
+                        Button("Wyślij na moje urządzenia Apple") { reply(.devices) }
+                    }
+                    ForEach(request.params.numbers) { number in
+                        Button("SMS na \(number.numberWithDialCode)") { reply(.sms(number.id)) }
+                    }
+                }
+            }
+            .navigationTitle("Weryfikacja")
+            .toolbar {
+                Button("Anuluj") { reply(.abort) }
+            }
+        }
+        .interactiveDismissDisabled()
+    }
+}
