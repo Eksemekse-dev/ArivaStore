@@ -3,7 +3,6 @@ import SwiftUI
 @main
 struct ArivaStoreApp: App {
     @StateObject private var model = Model()
-
     var body: some Scene {
         WindowGroup {
             RootView().environmentObject(model)
@@ -13,11 +12,11 @@ struct ArivaStoreApp: App {
 
 struct RootView: View {
     @EnvironmentObject var model: Model
-
     var body: some View {
         TabView {
             StoreView().tabItem { Label("Sklep", systemImage: "bag") }
             InstalledView().tabItem { Label("Moje aplikacje", systemImage: "square.grid.2x2") }
+            JITActivatorView().tabItem { Label("Aktywator JIT", systemImage: "bolt.fill") }
             SettingsView().tabItem { Label("Ustawienia", systemImage: "gearshape") }
         }
         .safeAreaInset(edge: .top) {
@@ -46,14 +45,27 @@ struct RootView: View {
             TwoFactorView(request: request)
         }
         .background {
-            // Osobny widok, bo dwa arkusze na jednym potrafią się wykluczać.
             Color.clear.sheet(item: $model.certificateChoice) { request in
                 CertificateView(request: request)
             }
         }
         .background {
+            Color.clear.sheet(item: $model.targetChoice) { choice in
+                TargetChoiceView(
+                    choice: choice,
+                    defaultAutoJIT: model.autoJITDefault,
+                    defaultScript: model.defaultJITScript
+                )
+            }
+        }
+        .background {
             Color.clear.sheet(item: $model.pending) { item in
                 OptionsView(item: item, memoryLimit: model.increasedMemoryLimit)
+            }
+        }
+        .background {
+            Color.clear.sheet(item: $model.activeArivaApp) { app in
+                ArivaRunnerView(app: app)
             }
         }
         .task { await model.reload() }

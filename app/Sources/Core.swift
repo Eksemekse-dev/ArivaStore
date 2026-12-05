@@ -19,7 +19,6 @@ struct TwoFactorParams: Decodable {
 
 enum TwoFactorReply {
     case code(String), sms(Int), devices, resend, abort
-
     var json: String {
         let value: Any
         switch self {
@@ -40,15 +39,12 @@ final class TwoFactorRequest: Identifiable, @unchecked Sendable {
     let params: TwoFactorParams
     private let semaphore = DispatchSemaphore(value: 0)
     private var reply: TwoFactorReply?
-
     init(params: TwoFactorParams) { self.params = params }
-
     func answer(_ value: TwoFactorReply) {
         guard reply == nil else { return }
         reply = value
         semaphore.signal()
     }
-
     func wait() -> TwoFactorReply {
         semaphore.wait()
         return reply ?? .abort
@@ -69,16 +65,13 @@ final class CertificateRequest: Identifiable, @unchecked Sendable {
     private let semaphore = DispatchSemaphore(value: 0)
     private var answered = false
     private var serial: String?
-
     init(certificates: [Certificate]) { self.certificates = certificates }
-
     func answer(_ value: String?) {
         guard !answered else { return }
         answered = true
         serial = value
         semaphore.signal()
     }
-
     func wait() -> String? {
         semaphore.wait()
         return serial
@@ -107,12 +100,29 @@ enum Core {
 
     struct Team: Decodable { let team_id: String }
     struct DeviceInfo: Decodable { let name: String; let udid: String }
+
     struct Installed: Decodable {
         let bundle_id: String?
         let name: String?
         let version: String?
         let expires: String?
         let memory_limit: Bool?
+    }
+
+    struct UnpackedApp: Decodable {
+        let bundle_id: String?
+        let name: String?
+        let version: String?
+        let executable: String?
+        let app_path: String?
+    }
+
+    struct JITActivationResult: Decodable {
+        let bundle_id: String?
+        let mode: String?
+        let transport: String?
+        let service: String?
+        let cs_debugged: Bool?
     }
 
     private static func decode<T: Decodable>(_ pointer: UnsafeMutablePointer<CChar>?) throws -> T {
@@ -161,6 +171,21 @@ enum Core {
         return try await background { try decode(ariva_check_device(body)) }
     }
 
+    static func unpackIPA(_ request: [String: Any]) async throws -> UnpackedApp {
+        let body = try json(request)
+        return try await background { try decode(ariva_unpack_ipa(body)) }
+    }
+
+    static func activateJIT(_ request: [String: Any]) async throws -> JITActivationResult {
+        let body = try json(request)
+        return try await background { try decode(ariva_activate_jit(body)) }
+    }
+
+    static func activateJITSync(_ request: [String: Any]) throws -> JITActivationResult {
+        let body = try json(request)
+        return try decode(ariva_activate_jit(body))
+    }
+
     static func install(_ request: [String: Any],
                         progress: @escaping (Double) -> Void,
                         choose: @escaping (CertificateRequest) -> Void) async throws -> Installed {
@@ -177,7 +202,6 @@ enum Core {
                 else { return nil }
                 let request = CertificateRequest(certificates: list)
                 Unmanaged<InstallContext>.fromOpaque(ctx).takeUnretainedValue().choose(request)
-                // Numer seryjny to tylko znaki szesnastkowe, więc cudzysłów wystarcza.
                 return request.wait().map { strdup("\"\($0)\"") } ?? nil
             }, context.toOpaque()))
         }

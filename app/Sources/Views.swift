@@ -5,12 +5,13 @@ struct StoreView: View {
     @EnvironmentObject var model: Model
     @State private var adding = false
     @State private var address = ""
+    @State private var importing = false
 
     var body: some View {
         NavigationStack {
             List {
                 if model.sources.isEmpty {
-                    Text("Dodaj źródło przyciskiem +, aby zobaczyć aplikacje.")
+                    Text("Dodaj źródło przyciskiem +, aby zobaczyć aplikacje lub zainstaluj plik .ipa.")
                         .foregroundStyle(.secondary)
                 }
                 ForEach(model.sources, id: \.self) { url in
@@ -31,8 +32,12 @@ struct StoreView: View {
             .navigationTitle("ArivaStore")
             .refreshable { await model.reload() }
             .toolbar {
-                Button { adding = true } label: { Image(systemName: "plus") }
-                    .accessibilityLabel("Dodaj źródło")
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button { importing = true } label: { Image(systemName: "doc.badge.plus") }
+                        .accessibilityLabel("Zainstaluj z pliku IPA")
+                    Button { adding = true } label: { Image(systemName: "plus") }
+                        .accessibilityLabel("Dodaj źródło")
+                }
             }
             .alert("Nowe źródło", isPresented: $adding) {
                 TextField("https://…/apps.json", text: $address)
@@ -41,6 +46,10 @@ struct StoreView: View {
                 Button("Dodaj") { model.addSource(address); address = "" }
                 Button("Anuluj", role: .cancel) {}
             }
+            .fileImporter(isPresented: $importing,
+                          allowedContentTypes: [UTType(filenameExtension: "ipa") ?? .data]) { result in
+                if case .success(let url) = result { model.installFile(url) }
+            }
         }
     }
 }
@@ -48,7 +57,6 @@ struct StoreView: View {
 private struct AppIcon: View {
     let url: URL?
     let size: CGFloat
-
     var body: some View {
         AsyncImage(url: url) { $0.resizable().scaledToFill() } placeholder: { Color.secondary.opacity(0.2) }
             .frame(width: size, height: size)
@@ -58,7 +66,6 @@ private struct AppIcon: View {
 
 private struct AppRow: View {
     let app: StoreApp
-
     var body: some View {
         HStack(spacing: 12) {
             AppIcon(url: app.iconURL, size: 48)
@@ -76,7 +83,6 @@ private struct AppRow: View {
 private struct AppDetailView: View {
     @EnvironmentObject var model: Model
     let app: StoreApp
-
     var body: some View {
         List {
             HStack(spacing: 16) {
@@ -97,32 +103,140 @@ private struct AppDetailView: View {
     }
 }
 
+struct TargetChoiceView: View {
+    @EnvironmentObject var model: Model
+    let choice: PendingTargetChoice
+    @State private var target: InstallTarget = .ariva
+    @State private var autoJIT: Bool
+    @State private var selectedScript: String
+
+    init(choice: PendingTargetChoice, defaultAutoJIT: Bool, defaultScript: String) {
+        self.choice = choice
+        _autoJIT = State(initialValue: defaultAutoJIT)
+        _selectedScript = State(initialValue: defaultScript)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Picker("Miejsce instalacji", selection: $target) {
+                        Text("W samym Ariva").tag(InstallTarget.ariva)
+                        Text("Na iPhonie normalnie").tag(InstallTarget.iphone)
+                    }
+                    .pickerStyle(.segmented)
+                } header: {
+                    Text(choice.title)
+                } footer: {
+                    Text(target == .ariva
+                         ? "Aplikacja zostanie rozpakowana wewnątrz ArivaStore. Nie zużywa limitu aplikacji Apple ID i można ją uruchamiać z automatycznym JIT."
+                         : "Klasyczna instalacja na ekran główny iPhone'a przy użyciu certyfikatu Apple ID oraz LocalDevVPN.")
+                }
+
+                if target == .ariva {
+                    Section("Debugger i JIT przy uruchomieniu") {
+                        Toggle("Automatyczny JIT przez debugger Ariva", isOn: $autoJIT)
+                        Picker("Skrypt .js", selection: $selectedScript) {
+                            ForEach(model.jitScripts) { script in
+                                Text(script.name).tag(script.name)
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Gdzie zainstalować?")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Anuluj") { model.cancelTargetChoice(choice) }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(target == .ariva ? "Zainstaluj w Ariva" : "Dalej") {
+                        if target == .ariva {
+                            model.installInAriva(choice, autoJIT: autoJIT, scriptName: selectedScript)
+                        } else {
+                            model.chooseIphoneInstall(choice)
+                        }
+                    }
+                }
+            }
+        }
+        .interactiveDismissDisabled()
+    }
+}
+
 struct InstalledView: View {
     @EnvironmentObject var model: Model
     @State private var importing = false
+    @State private var filter: Int = 0
+
+    private var filteredApps: [InstalledApp] {
+        switch filter {
+        case 1: return model.installed.filter { $0.target == .ariva }
+        case 2: return model.installed.filter { $0.target == .iphone }
+        default: return model.installed
+        }
+    }
 
     var body: some View {
         NavigationStack {
             List {
-                if model.installed.isEmpty {
+                Picker("Filtr", selection: $filter) {
+                    Text("Wszystkie").tag(0)
+                    Text("W Ariva").tag(1)
+                    Text("Na iPhonie").tag(2)
+                }
+                .pickerStyle(.segmented)
+
+                if filteredApps.isEmpty {
                     Text("Nic tu jeszcze nie ma. Zainstaluj coś ze sklepu albo z pliku IPA.")
                         .foregroundStyle(.secondary)
                 }
-                ForEach(model.installed) { app in
-                    HStack {
-                        VStack(alignment: .leading) {
-                            Text(app.name).font(.headline)
-                            if let expires = app.expires {
-                                Text(expires < Date() ? "Podpis wygasł" : "Ważne do \(expires.formatted(date: .abbreviated, time: .shortened))")
+
+                ForEach(filteredApps) { app in
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(app.name).font(.headline)
+                                Text(app.target == .ariva ? "Kontener Ariva" : "iPhone (Sideload)")
                                     .font(.caption)
-                                    .foregroundStyle(expires < Date() ? .red : .secondary)
+                                    .foregroundStyle(.secondary)
+                                if app.target == .iphone, let expires = app.expires {
+                                    Text(expires < Date() ? "Podpis wygasł" : "Ważne do \(expires.formatted(date: .abbreviated, time: .shortened))")
+                                        .font(.caption)
+                                        .foregroundStyle(expires < Date() ? .red : .secondary)
+                                }
+                            }
+                            Spacer()
+                            if app.target == .ariva {
+                                Button("Uruchom") { model.launchInAriva(app) }
+                                    .buttonStyle(.borderedProminent)
+                            } else {
+                                Button("Odśwież") { model.refresh(app) }
+                                    .buttonStyle(.bordered)
+                                    .disabled(model.busy != nil)
                             }
                         }
-                        Spacer()
-                        Button("Odśwież") { model.refresh(app) }
-                            .buttonStyle(.bordered)
-                            .disabled(model.busy != nil)
+
+                        if app.target == .ariva {
+                            Toggle("Auto-JIT debuggerem przy starcie", isOn: Binding(
+                                get: { app.autoJITOnLaunch },
+                                set: { model.setAutoJIT(for: app, enabled: $0) }
+                            ))
+                            .font(.caption)
+
+                            Picker("Skrypt .js", selection: Binding(
+                                get: { app.jitScriptName },
+                                set: { model.setJITScript(for: app, scriptName: $0) }
+                            )) {
+                                ForEach(model.jitScripts) { script in
+                                    Text(script.name).tag(script.name)
+                                }
+                            }
+                            .font(.caption)
+                        }
                     }
+                    .padding(.vertical, 4)
                     .swipeActions {
                         Button("Zapomnij", role: .destructive) { model.forget(app) }
                     }
@@ -131,13 +245,168 @@ struct InstalledView: View {
             .navigationTitle("Moje aplikacje")
             .toolbar {
                 Button("Odśwież wszystko") { model.refreshAll() }
-                    .disabled(model.installed.isEmpty || model.busy != nil)
+                    .disabled(model.installed.filter { $0.target == .iphone }.isEmpty || model.busy != nil)
                 Button { importing = true } label: { Image(systemName: "doc.badge.plus") }
                     .accessibilityLabel("Zainstaluj z pliku IPA")
             }
             .fileImporter(isPresented: $importing,
                           allowedContentTypes: [UTType(filenameExtension: "ipa") ?? .data]) { result in
                 if case .success(let url) = result { model.installFile(url) }
+            }
+        }
+    }
+}
+
+struct ArivaRunnerView: View {
+    @EnvironmentObject var model: Model
+    let app: InstalledApp
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Środowisko uruchomieniowe Ariva") {
+                    LabeledContent("Aplikacja", value: app.name)
+                    LabeledContent("Bundle ID", value: app.bundleID)
+                    if let exe = app.executableName {
+                        LabeledContent("Plik wykonywalny", value: exe)
+                    }
+                    LabeledContent("Skrypt JIT", value: app.jitScriptName)
+                    LabeledContent("Auto-JIT przy starcie", value: app.autoJITOnLaunch ? "Włączony" : "Wyłączony")
+                }
+
+                Section {
+                    Button {
+                        Task { await model.activateJIT(for: app, scriptName: app.jitScriptName, onLaunch: false) }
+                    } label: {
+                        HStack {
+                            Image(systemName: "bolt.fill")
+                            Text(model.jitRunning ? "Aktywowanie JIT…" : "Aktywuj JIT debuggerem teraz")
+                        }
+                    }
+                    .disabled(model.jitRunning)
+                }
+
+                Section("Konsola debuggera Ariva") {
+                    if model.jitLogs.isEmpty {
+                        Text("Oczekiwanie na zdarzenia debuggera…")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(Array(model.jitLogs.enumerated()), id: \.offset) { _, line in
+                            Text(line)
+                                .font(.caption.monospaced())
+                        }
+                    }
+                }
+            }
+            .navigationTitle(app.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Zamknij") { model.activeArivaApp = nil }
+                }
+            }
+        }
+    }
+}
+
+struct JITActivatorView: View {
+    @EnvironmentObject var model: Model
+    @State private var selectedAppID: String = ""
+    @State private var selectedScriptName: String = "universal.js"
+    @State private var importingScript = false
+
+    private var selectedApp: InstalledApp? {
+        model.installed.first(where: { $0.id == selectedAppID }) ?? model.installed.first
+    }
+
+    private var selectedScript: JITScript? {
+        model.jitScripts.first(where: { $0.name == selectedScriptName }) ?? model.jitScripts.first
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    if model.installed.isEmpty {
+                        Text("Brak zainstalowanych aplikacji. Zainstaluj aplikację w Ariva lub na iPhonie.")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Picker("Aplikacja", selection: $selectedAppID) {
+                            ForEach(model.installed) { app in
+                                Text("\(app.name) (\(app.target == .ariva ? "Ariva" : "iPhone"))")
+                                    .tag(app.id)
+                            }
+                        }
+                        .onAppear {
+                            if selectedAppID.isEmpty, let first = model.installed.first {
+                                selectedAppID = first.id
+                            }
+                        }
+                    }
+                } header: {
+                    Text("Aplikacja docelowa")
+                }
+
+                Section {
+                    Picker("Skrypt .js", selection: $selectedScriptName) {
+                        ForEach(model.jitScripts) { script in
+                            Text(script.isBundled ? "\(script.name) (wbudowany)" : script.name)
+                                .tag(script.name)
+                        }
+                    }
+                    if let script = selectedScript {
+                        Text(script.description)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        DisclosureGroup("Podgląd kodu .js") {
+                            ScrollView(.horizontal) {
+                                Text(script.code)
+                                    .font(.caption2.monospaced())
+                                    .padding(.vertical, 4)
+                            }
+                        }
+                    }
+                    Button("Importuj własny plik .js") { importingScript = true }
+                } header: {
+                    Text("Skrypt JIT (.js)")
+                }
+
+                Section {
+                    Button {
+                        guard let app = selectedApp else { return }
+                        Task {
+                            await model.activateJIT(for: app, scriptName: selectedScriptName, onLaunch: false)
+                        }
+                    } label: {
+                        HStack {
+                            Image(systemName: "bolt.fill")
+                            Text(model.jitRunning ? "Aktywacja w toku…" : "Aktywuj JIT")
+                        }
+                    }
+                    .disabled(selectedApp == nil || model.jitRunning)
+                }
+
+                Section("Konsola debuggera") {
+                    if model.jitLogs.isEmpty {
+                        Text("Wybierz aplikację i uruchom skrypt universal.js lub własny .js.")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(Array(model.jitLogs.enumerated()), id: \.offset) { _, line in
+                            Text(line)
+                                .font(.caption.monospaced())
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Aktywator JIT")
+            .fileImporter(isPresented: $importingScript,
+                          allowedContentTypes: [UTType(filenameExtension: "js") ?? .text]) { result in
+                if case .success(let url) = result {
+                    model.importJITScript(from: url)
+                    selectedScriptName = url.lastPathComponent
+                }
             }
         }
     }
@@ -151,6 +420,19 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    Toggle("Automatyczny JIT przy starcie w Ariva", isOn: model.$autoJITDefault)
+                    Picker("Domyślny skrypt .js", selection: model.$defaultJITScript) {
+                        ForEach(model.jitScripts) { script in
+                            Text(script.name).tag(script.name)
+                        }
+                    }
+                } header: {
+                    Text("Debugger Ariva i Auto-JIT")
+                } footer: {
+                    Text("Gdy włączone, aplikacje uruchamiane wewnątrz Ariva otrzymują JIT automatycznie od debuggera Ariva.")
+                }
+
                 Section {
                     if let team = model.teamID {
                         LabeledContent("Zalogowano", value: model.email)
@@ -193,9 +475,9 @@ struct SettingsView: View {
                 Section {
                     Toggle("Zwiększony limit pamięci", isOn: model.$increasedMemoryLimit)
                 } header: {
-                    Text("Instalacja")
+                    Text("Instalacja na iPhonie")
                 } footer: {
-                    Text("ArivaStore prosi Apple o to uprawnienie dla każdej instalowanej i odświeżanej aplikacji.")
+                    Text("ArivaStore prosi Apple o to uprawnienie dla każdej aplikacji instalowanej na ekranie głównym.")
                 }
 
                 Section {

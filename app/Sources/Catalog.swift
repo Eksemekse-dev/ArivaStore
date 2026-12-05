@@ -12,7 +12,6 @@ struct StoreApp: Decodable, Identifiable {
         let version: String?
         let downloadURL: URL?
     }
-
     let name: String
     let bundleIdentifier: String
     let developerName: String?
@@ -22,13 +21,17 @@ struct StoreApp: Decodable, Identifiable {
     let version: String?
     let downloadURL: URL?
     let versions: [Version]?
-
     var id: String { bundleIdentifier }
     var latestVersion: String? { versions?.first?.version ?? version }
     var latestURL: URL? { versions?.first?.downloadURL ?? downloadURL }
 }
 
-/// Zmiany nakładane przy każdym podpisaniu, także przy odświeżaniu.
+enum InstallTarget: String, Codable, CaseIterable {
+    case ariva
+    case iphone
+}
+
+/// Zmiany nakładane przy każdym podpisaniu na iPhonie, także przy odświeżaniu.
 struct InstallOptions: Codable {
     var name = ""
     var bundleID = ""
@@ -37,22 +40,89 @@ struct InstallOptions: Codable {
     var increasedMemoryLimit = true
 }
 
-/// IPA czekające na wybór opcji instalacji.
+/// Wybór miejsca instalacji (w Ariva czy normalnie na iPhonie).
+struct PendingTargetChoice: Identifiable {
+    var id: String { ipa }
+    let ipa: String
+    let title: String
+    let bundleID: String?
+}
+
+/// IPA czekające na wybór opcji instalacji na iPhonie.
 struct PendingInstall: Identifiable {
     var id: String { ipa }
     let ipa: String
     let title: String
 }
 
+struct JITScript: Identifiable, Hashable {
+    let id: String
+    let name: String
+    let description: String
+    let isBundled: Bool
+    let code: String
+}
+
 struct InstalledApp: Codable, Identifiable {
-    var id: String { bundleID }
+    var id: String { "\(target.rawValue):\(bundleID)" }
     let bundleID: String
     var name: String
     var version: String?
     var expires: Date?
-    /// Nazwa zachowanego pliku IPA, potrzebnego do odświeżenia.
+    /// Nazwa zachowanego pliku IPA, potrzebnego do odświeżenia lub kontenera.
     var ipa: String
     var options: InstallOptions?
+    var target: InstallTarget = .iphone
+    var autoJITOnLaunch: Bool = false
+    var jitScriptName: String = "universal.js"
+    var containerDir: String?
+    var executableName: String?
+
+    enum CodingKeys: String, CodingKey {
+        case bundleID, name, version, expires, ipa, options
+        case target, autoJITOnLaunch, jitScriptName, containerDir, executableName
+    }
+
+    init(
+        bundleID: String,
+        name: String,
+        version: String? = nil,
+        expires: Date? = nil,
+        ipa: String,
+        options: InstallOptions? = nil,
+        target: InstallTarget = .iphone,
+        autoJITOnLaunch: Bool = false,
+        jitScriptName: String = "universal.js",
+        containerDir: String? = nil,
+        executableName: String? = nil
+    ) {
+        self.bundleID = bundleID
+        self.name = name
+        self.version = version
+        self.expires = expires
+        self.ipa = ipa
+        self.options = options
+        self.target = target
+        self.autoJITOnLaunch = autoJITOnLaunch
+        self.jitScriptName = jitScriptName
+        self.containerDir = containerDir
+        self.executableName = executableName
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        bundleID = try c.decode(String.self, forKey: .bundleID)
+        name = try c.decode(String.self, forKey: .name)
+        version = try c.decodeIfPresent(String.self, forKey: .version)
+        expires = try c.decodeIfPresent(Date.self, forKey: .expires)
+        ipa = try c.decode(String.self, forKey: .ipa)
+        options = try c.decodeIfPresent(InstallOptions.self, forKey: .options)
+        target = try c.decodeIfPresent(InstallTarget.self, forKey: .target) ?? .iphone
+        autoJITOnLaunch = try c.decodeIfPresent(Bool.self, forKey: .autoJITOnLaunch) ?? false
+        jitScriptName = try c.decodeIfPresent(String.self, forKey: .jitScriptName) ?? "universal.js"
+        containerDir = try c.decodeIfPresent(String.self, forKey: .containerDir)
+        executableName = try c.decodeIfPresent(String.self, forKey: .executableName)
+    }
 }
 
 enum Paths {
@@ -63,13 +133,20 @@ enum Paths {
     }()
 
     static var ipas: URL { directory("ipa") }
+    static var arivaApps: URL { directory("ariva-apps") }
+    static var scripts: URL { directory("jit-scripts") }
+
     /// Ikona i dyliby należące do konkretnego pliku IPA.
     static func mods(_ ipa: String) -> URL { directory("mods-" + ipa) }
 
-    static func remove(ipa: String) {
+    static func remove(ipa: String, containerDir: String? = nil) {
         try? FileManager.default.removeItem(at: ipas.appendingPathComponent(ipa))
         try? FileManager.default.removeItem(at: root.appendingPathComponent("mods-" + ipa))
+        if let containerDir {
+            try? FileManager.default.removeItem(at: arivaApps.appendingPathComponent(containerDir))
+        }
     }
+
     static var pairing: URL { root.appendingPathComponent("pairing.plist") }
     static var installed: URL { root.appendingPathComponent("installed.json") }
 

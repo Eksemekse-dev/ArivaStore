@@ -11,6 +11,8 @@ final class Model: ObservableObject {
     @AppStorage("rpPort") var rpPort = 49152
     @AppStorage("sources") private var sourceList = ""
     @AppStorage("increasedMemoryLimit") var increasedMemoryLimit = true
+    @AppStorage("autoJITDefault") var autoJITDefault = true
+    @AppStorage("defaultJITScript") var defaultJITScript = "universal.js"
 
     @Published var catalogs: [URL: Source] = [:]
     @Published var installed: [InstalledApp] = []
@@ -20,8 +22,14 @@ final class Model: ObservableObject {
     @Published var message: String?
     @Published var twoFactor: TwoFactorRequest?
     @Published var certificateChoice: CertificateRequest?
+    @Published var targetChoice: PendingTargetChoice?
     @Published var pending: PendingInstall?
+    @Published var activeArivaApp: InstalledApp?
     @Published var hasPairing = FileManager.default.fileExists(atPath: Paths.pairing.path)
+
+    @Published var jitScripts: [JITScript] = []
+    @Published var jitLogs: [String] = []
+    @Published var jitRunning = false
 
     var sources: [URL] {
         sourceList.split(separator: "\n").compactMap { URL(string: String($0)) }
@@ -32,7 +40,12 @@ final class Model: ObservableObject {
            let apps = try? JSONDecoder().decode([InstalledApp].self, from: data) {
             installed = apps
         }
+        reloadScripts()
         recoverSelfUpdate()
+    }
+
+    func reloadScripts() {
+        jitScripts = JITEngine.loadScripts()
     }
 
     /// Jedna operacja naraz; błędy trafiają do alertu.
@@ -94,6 +107,18 @@ final class Model: ObservableObject {
         ]
     }
 
+    private func optionalDeviceRequest() -> [String: Any] {
+        var req: [String: Any] = [
+            "device_ip": deviceIP,
+            "rp_port": rpPort,
+            "fallback_ips": wifiAddresses(),
+        ]
+        if hasPairing {
+            req["pairing_path"] = Paths.pairing.path
+        }
+        return req
+    }
+
     func importPairing(from url: URL) {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
@@ -142,7 +167,7 @@ final class Model: ObservableObject {
         }
     }
 
-    // MARK: Instalacja
+    // MARK: Instalacja (W Ariva lub Na iPhonie)
 
     func install(_ app: StoreApp) {
         guard let url = app.latestURL, url.scheme == "https" else {
@@ -150,24 +175,75 @@ final class Model: ObservableObject {
             return
         }
         run("Pobieranie \(app.name)…") {
-            let (file, response) = try await URLSession.shared.download(from: url)
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-                throw CoreError(message: "Serwer nie zwrócił pliku IPA.")
-            }
-            let name = UUID().uuidString + ".ipa"
-            try FileManager.default.moveItem(at: file, to: Paths.ipas.appendingPathComponent(name))
-            self.pending = PendingInstall(ipa: name, title: app.name)
+            let (temp, _) = try await URLSession.shared.download(from: url)
+            let ipa = UUID().uuidString + ".ipa"
+            try FileManager.default.moveItem(at: temp, to: Paths.ipas.appendingPathComponent(ipa))
+            self.targetChoice = PendingTargetChoice(
+                ipa: ipa,
+                title: app.name,
+                bundleID: app.bundleIdentifier
+            )
         }
     }
 
     func installFile(_ url: URL) {
-        run("Kopiowanie…") {
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            let name = UUID().uuidString + ".ipa"
-            try FileManager.default.copyItem(at: url, to: Paths.ipas.appendingPathComponent(name))
-            self.pending = PendingInstall(ipa: name, title: url.deletingPathExtension().lastPathComponent)
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let ipa = UUID().uuidString + ".ipa"
+        do {
+            try FileManager.default.copyItem(at: url, to: Paths.ipas.appendingPathComponent(ipa))
+            targetChoice = PendingTargetChoice(
+                ipa: ipa,
+                title: url.deletingPathExtension().lastPathComponent,
+                bundleID: nil
+            )
+        } catch {
+            message = error.localizedDescription
         }
+    }
+
+    func cancelTargetChoice(_ choice: PendingTargetChoice) {
+        Paths.remove(ipa: choice.ipa)
+        targetChoice = nil
+    }
+
+    func chooseIphoneInstall(_ choice: PendingTargetChoice) {
+        targetChoice = nil
+        pending = PendingInstall(ipa: choice.ipa, title: choice.title)
+    }
+
+    func installInAriva(_ choice: PendingTargetChoice, autoJIT: Bool, scriptName: String) {
+        targetChoice = nil
+        run("Instalowanie \(choice.title) w Ariva…") {
+            let file = Paths.ipas.appendingPathComponent(choice.ipa)
+            let containerDir = UUID().uuidString
+            let dest = Paths.arivaApps.appendingPathComponent(containerDir)
+            let unpacked = try await Core.unpackIPA([
+                "ipa_path": file.path,
+                "dest_dir": dest.path,
+            ])
+            let bundleID = unpacked.bundle_id ?? choice.bundleID ?? choice.ipa
+            let record = InstalledApp(
+                bundleID: bundleID,
+                name: unpacked.name ?? choice.title,
+                version: unpacked.version,
+                expires: nil,
+                ipa: choice.ipa,
+                options: nil,
+                target: .ariva,
+                autoJITOnLaunch: autoJIT,
+                jitScriptName: scriptName,
+                containerDir: containerDir,
+                executableName: unpacked.executable
+            )
+            try self.save(record)
+            self.message = "Zainstalowano \(record.name) w ArivaStore."
+        }
+    }
+
+    func cancel(_ item: PendingInstall) {
+        Paths.remove(ipa: item.ipa)
+        pending = nil
     }
 
     func confirm(_ item: PendingInstall, options: InstallOptions) {
@@ -177,25 +253,22 @@ final class Model: ObservableObject {
         }
     }
 
-    func cancel(_ item: PendingInstall) {
-        pending = nil
-        Paths.remove(ipa: item.ipa)
-    }
-
     private func options(for app: InstalledApp) -> InstallOptions {
         app.options ?? InstallOptions(increasedMemoryLimit: increasedMemoryLimit)
     }
 
     func refresh(_ app: InstalledApp) {
+        guard app.target == .iphone else { return }
         run("Odświeżanie \(app.name)…") {
             try await self.sideload(ipa: app.ipa, title: app.name, options: self.options(for: app))
         }
     }
 
     func refreshAll() {
-        // Własna aplikacja na końcu: iOS zamyka ją przy aktualizacji.
         let own = Bundle.main.bundleIdentifier
-        let apps = installed.filter { $0.bundleID != own } + installed.filter { $0.bundleID == own }
+        let iphoneApps = installed.filter { $0.target == .iphone }
+        let apps = iphoneApps.filter { $0.bundleID != own } + iphoneApps.filter { $0.bundleID == own }
+        guard !apps.isEmpty else { return }
         run("Odświeżanie…") {
             for app in apps {
                 try await self.sideload(ipa: app.ipa, title: app.name, options: self.options(for: app))
@@ -228,10 +301,11 @@ final class Model: ObservableObject {
             "icon_files": options.hasIcon ? iconSizes.map { mods.appendingPathComponent($0.name).path } : [],
             "dylibs": options.dylibs.map { mods.appendingPathComponent($0).path },
         ] as [String: Any]
-        // Przy instalacji samego siebie iOS zamyka proces, zanim wróci wynik.
+
         UserDefaults.standard.set(ipa, forKey: "pendingIPA")
         UserDefaults.standard.set(Date(), forKey: "pendingDate")
         defer { UserDefaults.standard.removeObject(forKey: "pendingIPA") }
+
         let result = try await Core.install(request, progress: { fraction in
             Task { @MainActor in self.progress = min(fraction, 1) }
         }, choose: { choice in
@@ -245,7 +319,11 @@ final class Model: ObservableObject {
             version: result.version,
             expires: result.expires.flatMap { ISO8601DateFormatter().date(from: $0) },
             ipa: ipa,
-            options: options)
+            options: options,
+            target: .iphone,
+            autoJITOnLaunch: false,
+            jitScriptName: defaultJITScript
+        )
         keep = true
         try save(record)
         if options.increasedMemoryLimit && result.memory_limit != true {
@@ -254,19 +332,19 @@ final class Model: ObservableObject {
     }
 
     private func save(_ record: InstalledApp) throws {
-        let bundleID = record.bundleID
+        let id = record.id
         let ipa = record.ipa
-        if let old = installed.first(where: { $0.bundleID == bundleID }), old.ipa != ipa {
-            Paths.remove(ipa: old.ipa)
+        if let old = installed.first(where: { $0.id == id }), old.ipa != ipa {
+            Paths.remove(ipa: old.ipa, containerDir: old.containerDir)
         }
-        installed.removeAll { $0.bundleID == bundleID }
+        installed.removeAll { $0.id == id }
         installed.append(record)
         try JSONEncoder().encode(installed).write(to: Paths.installed, options: .atomic)
-        scheduleExpiryReminder(for: record)
+        if record.target == .iphone {
+            scheduleExpiryReminder(for: record)
+        }
     }
 
-    /// Jeśli poprzedni proces zginął w trakcie, a nasz profil jest nowszy
-    /// niż początek instalacji, to była udana aktualizacja ArivaStore.
     private func recoverSelfUpdate() {
         let defaults = UserDefaults.standard
         defer { defaults.removeObject(forKey: "pendingIPA") }
@@ -281,13 +359,88 @@ final class Model: ObservableObject {
             name: "ArivaStore",
             version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
             expires: profile["ExpirationDate"] as? Date,
-            ipa: ipa))
+            ipa: ipa,
+            target: .iphone))
     }
 
-    /// Usuwa wpis i zachowany plik IPA; aplikację usuwa się z ekranu początkowego.
     func forget(_ app: InstalledApp) {
-        Paths.remove(ipa: app.ipa)
-        installed.removeAll { $0.bundleID == app.bundleID }
+        Paths.remove(ipa: app.ipa, containerDir: app.containerDir)
+        installed.removeAll { $0.id == app.id }
         try? JSONEncoder().encode(installed).write(to: Paths.installed, options: .atomic)
+    }
+
+    // MARK: Kontener Ariva & Aktywator JIT
+
+    func setAutoJIT(for app: InstalledApp, enabled: Bool) {
+        guard let idx = installed.firstIndex(where: { $0.id == app.id }) else { return }
+        installed[idx].autoJITOnLaunch = enabled
+        try? JSONEncoder().encode(installed).write(to: Paths.installed, options: .atomic)
+    }
+
+    func setJITScript(for app: InstalledApp, scriptName: String) {
+        guard let idx = installed.firstIndex(where: { $0.id == app.id }) else { return }
+        installed[idx].jitScriptName = scriptName
+        try? JSONEncoder().encode(installed).write(to: Paths.installed, options: .atomic)
+    }
+
+    func launchInAriva(_ app: InstalledApp) {
+        activeArivaApp = app
+        if app.autoJITOnLaunch {
+            Task {
+                await activateJIT(for: app, scriptName: app.jitScriptName, onLaunch: true)
+            }
+        } else {
+            jitLogs = ["Uruchomiono \(app.name) w kontenerze Ariva (Auto-JIT wyłączony)."]
+        }
+    }
+
+    func importJITScript(from url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let fileName = url.lastPathComponent
+        guard url.pathExtension.lowercased() == "js" else {
+            message = "\(fileName) nie jest plikiem .js"
+            return
+        }
+        do {
+            let data = try Data(contentsOf: url)
+            try data.write(to: Paths.scripts.appendingPathComponent(fileName), options: .atomic)
+            reloadScripts()
+            message = "Dodano skrypt \(fileName)."
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+
+    func activateJIT(for app: InstalledApp, scriptName: String, onLaunch: Bool = false) async {
+        guard !jitRunning else { return }
+        jitRunning = true
+        jitLogs = ["Przygotowanie \(scriptName) dla \(app.name)..."]
+        defer { jitRunning = false }
+
+        let script = jitScripts.first(where: { $0.name == scriptName }) ?? jitScripts.first
+        guard let script else {
+            jitLogs.append("Błąd: brak dostępnego skryptu .js.")
+            return
+        }
+
+        do {
+            try await JITEngine.run(
+                script: script,
+                app: app,
+                deviceRequest: optionalDeviceRequest(),
+                onLaunch: onLaunch
+            ) { line in
+                Task { @MainActor in
+                    self.jitLogs.append(line)
+                }
+            }
+            jitLogs.append("JIT aktywny dla \(app.name) (\(script.name)).")
+        } catch {
+            jitLogs.append("Błąd: \(error.localizedDescription)")
+            if !onLaunch {
+                message = error.localizedDescription
+            }
+        }
     }
 }

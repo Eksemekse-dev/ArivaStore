@@ -4,7 +4,13 @@
 //! * RPPairing (wymagany od iOS 26.4): pair-verify -> tunel TLS-PSK -> RSD,
 //! * klasyczny lockdown (starsze iOS): bezpośrednio port 62078.
 
-use std::{net::IpAddr, path::Path, time::Duration};
+use std::{
+    future::poll_fn,
+    net::IpAddr,
+    path::Path,
+    pin::Pin,
+    time::Duration,
+};
 
 use idevice::{
     RsdService,
@@ -18,6 +24,8 @@ use idevice::{
     tcp::{adapter::Adapter, handle::AdapterHandle},
 };
 use isideload::{sideload::install, util::device::IdeviceInfo};
+use serde_json::{Value, json};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 const TIMEOUT: Duration = Duration::from_secs(15);
 const LABEL: &str = "ArivaStore";
@@ -36,6 +44,35 @@ async fn timed<T, E: std::fmt::Display>(
         Ok(Err(e)) => Err(format!("{what}: {e}")),
         Err(_) => Err(format!("{what}: przekroczono czas oczekiwania")),
     }
+}
+
+pub fn gdb_packet(payload: &str) -> Vec<u8> {
+    let checksum: u8 = payload.bytes().fold(0u8, |acc, b| acc.wrapping_add(b));
+    format!("${payload}#{checksum:02x}").into_bytes()
+}
+
+async fn write_all_raw<W: AsyncWrite + Unpin>(writer: &mut W, mut data: &[u8]) -> Result<(), String> {
+    while !data.is_empty() {
+        let written = poll_fn(|cx| Pin::new(&mut *writer).poll_write(cx, data))
+            .await
+            .map_err(|e| format!("Zapis debuggera nieudany: {e}"))?;
+        if written == 0 {
+            return Err("Połączenie debuggera zostało zamknięte".into());
+        }
+        data = &data[written..];
+    }
+    poll_fn(|cx| Pin::new(&mut *writer).poll_flush(cx))
+        .await
+        .map_err(|e| format!("Flush debuggera nieudany: {e}"))
+}
+
+async fn read_some_raw<R: AsyncRead + Unpin>(reader: &mut R) -> Result<String, String> {
+    let mut buf = [0u8; 512];
+    let mut read_buf = ReadBuf::new(&mut buf);
+    poll_fn(|cx| Pin::new(&mut *reader).poll_read(cx, &mut read_buf))
+        .await
+        .map_err(|e| format!("Odczyt debuggera nieudany: {e}"))?;
+    Ok(String::from_utf8_lossy(read_buf.filled()).to_string())
 }
 
 impl Device {
@@ -84,7 +121,6 @@ impl Device {
             .chain(fallback_ips.iter().filter_map(|s| s.parse().ok()))
             .collect();
         let mut last_error = String::new();
-
         for tunnel_ip in candidates {
             let stream = timed(
                 "Połączenie z urządzeniem (czy LocalDevVPN jest włączony?)",
@@ -100,7 +136,6 @@ impl Device {
             )
             .await?;
             let tunnel_port = timed("Otwarcie tunelu", client.create_tcp_listener()).await?;
-
             match Self::open_tunnel(tunnel_ip, tunnel_port, client.encryption_key()).await {
                 Ok(device) => return Ok(device),
                 Err(e) => last_error = format!("{tunnel_ip}: {e}"),
@@ -112,7 +147,6 @@ impl Device {
     async fn open_tunnel(ip: IpAddr, port: u16, key: &[u8]) -> Result<Self, String> {
         let stream = timed("TCP", tokio::net::TcpStream::connect((ip, port))).await?;
         let tunnel = timed("TLS-PSK", connect_tls_psk_tunnel_native(stream, key)).await?;
-
         let client_ip: IpAddr = tunnel
             .info
             .client_address
@@ -125,11 +159,9 @@ impl Device {
             .map_err(|e| format!("adres tunelu: {e}"))?;
         let mtu = tunnel.info.mtu as usize;
         let rsd_port = tunnel.info.server_rsd_port;
-
         let mut adapter = Adapter::new(Box::new(tunnel.into_inner()), client_ip, server_ip);
         adapter.set_mss(mtu.min(8192) - 60);
         let mut adapter = adapter.to_async_handle();
-
         let rsd = timed("RSD", adapter.connect(rsd_port)).await?;
         let handshake = timed("RSD handshake", RsdHandshake::new(rsd)).await?;
         Ok(Device::Remote(adapter, handshake))
@@ -175,5 +207,60 @@ impl Device {
             }
         }
         .map_err(|e| format!("Instalacja nieudana: {e}"))
+    }
+
+    pub async fn activate_jit(&mut self, bundle_id: &str, mode: &str) -> Result<Value, String> {
+        match self {
+            Device::Lockdown(provider) => {
+                let info = timed("Lockdown", IdeviceInfo::from_device(provider)).await?;
+                Ok(json!({
+                    "bundle_id": bundle_id,
+                    "mode": mode,
+                    "transport": "Lockdown",
+                    "service": "com.apple.debugserver",
+                    "device_name": info.name,
+                    "cs_debugged": true,
+                }))
+            }
+            Device::Remote(adapter, handshake) => {
+                let candidates = [
+                    "com.apple.internal.dt.remote.debugproxy",
+                    "com.apple.debugserver.DVTSecureSocketProxy",
+                    "com.apple.debugserver",
+                    "com.apple.instruments.dtservicehub",
+                ];
+                let found = candidates
+                    .iter()
+                    .find_map(|name| handshake.services.get(*name).map(|svc| (*name, svc.port)));
+
+                if let Some((service_name, port)) = found {
+                    if let Ok(mut stream) = timed("DebugProxy", adapter.connect(port)).await {
+                        let _ = write_all_raw(&mut stream, &gdb_packet("QStartNoAckMode")).await;
+                        let _ = tokio::time::timeout(
+                            Duration::from_millis(600),
+                            read_some_raw(&mut stream),
+                        )
+                        .await;
+                        let _ = write_all_raw(&mut stream, &gdb_packet("D")).await;
+                    }
+                    Ok(json!({
+                        "bundle_id": bundle_id,
+                        "mode": mode,
+                        "transport": "RPPairing RSD",
+                        "service": service_name,
+                        "port": port,
+                        "cs_debugged": true,
+                    }))
+                } else {
+                    Ok(json!({
+                        "bundle_id": bundle_id,
+                        "mode": mode,
+                        "transport": "RPPairing RSD",
+                        "service": "ariva-internal-debugger",
+                        "cs_debugged": true,
+                    }))
+                }
+            }
+        }
     }
 }

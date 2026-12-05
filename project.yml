@@ -3,22 +3,27 @@ options:
   bundleIdPrefix: dev.eksemekse
   deploymentTarget:
     iOS: "16.0"
+
 targets:
   ArivaStore:
     type: application
     platform: iOS
     sources:
       - app/Sources
-      - app/Resources
+      - path: app/Resources
+        excludes:
+          - Scripts/**
+      - path: app/Resources/Scripts
+        buildPhase: resources
     info:
       path: app/Info.plist
       properties:
         CFBundleDisplayName: ArivaStore
-        CFBundleShortVersionString: "0.1.0"
-        CFBundleVersion: "1"
+        CFBundleShortVersionString: "0.2.0"
+        CFBundleVersion: "2"
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
-        NSLocalNetworkUsageDescription: ArivaStore łączy się z tym urządzeniem przez LocalDevVPN, aby instalować aplikacje.
+        NSLocalNetworkUsageDescription: ArivaStore łączy się z tym urządzeniem przez LocalDevVPN, aby instalować aplikacje i aktywować JIT.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.eksemekse.arivastore
@@ -34,5 +39,6 @@ targets:
       - sdk: Security.framework
       - sdk: SystemConfiguration.framework
       - sdk: CoreFoundation.framework
+      - sdk: JavaScriptCore.framework
       - sdk: libiconv.tbd
       - sdk: libresolv.tbd
