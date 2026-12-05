@@ -4,6 +4,8 @@
 //! Wszystkie funkcje blokują, więc wywołuj je poza głównym wątkiem.
 
 mod device;
+mod macho;
+mod mods;
 
 use std::{
     ffi::{CStr, CString, c_char, c_void},
@@ -77,6 +79,10 @@ struct DeviceRequest {
 #[derive(Deserialize)]
 struct InstallRequest {
     ipa_path: PathBuf,
+    #[serde(default)]
+    mods: mods::Mods,
+    #[serde(default)]
+    increased_memory_limit: bool,
     #[serde(flatten)]
     device: DeviceRequest,
 }
@@ -223,30 +229,44 @@ async fn login(req: LoginRequest, callback: AskFn, ctx: Ctx) -> Result<Value, St
     Ok(result)
 }
 
-/// Odczytuje bundle id, wersję i datę wygaśnięcia z podpisanej aplikacji.
+/// Odczytuje dane podpisanej aplikacji i jej profilu.
 fn describe(app: &Path) -> Value {
     let info = plist::Value::from_file(app.join("Info.plist"))
         .ok()
         .and_then(plist::Value::into_dictionary)
         .unwrap_or_default();
     let text = |key: &str| info.get(key).and_then(plist::Value::as_string);
+    let profile = std::fs::read(app.join("embedded.mobileprovision"))
+        .ok()
+        .and_then(|bytes| parse_profile(&bytes));
     json!({
         "bundle_id": text("CFBundleIdentifier"),
         "name": text("CFBundleDisplayName").or_else(|| text("CFBundleName")),
         "version": text("CFBundleShortVersionString"),
-        "expires": std::fs::read(app.join("embedded.mobileprovision"))
-            .ok()
-            .and_then(|bytes| expiration(&bytes)),
+        "expires": profile
+            .as_ref()
+            .and_then(|p| p.get("ExpirationDate")?.as_date())
+            .map(|date| date.to_xml_format()),
+        // Sprawdzamy w profilu, czy Apple naprawdę przyznało uprawnienie.
+        "memory_limit": profile.as_ref().is_some_and(has_memory_limit),
     })
 }
 
 /// Profil to plist XML opakowany w CMS; wycinamy sam plist.
-fn expiration(profile: &[u8]) -> Option<String> {
+fn parse_profile(profile: &[u8]) -> Option<plist::Dictionary> {
     let find = |needle: &[u8]| profile.windows(needle.len()).position(|w| w == needle);
     let start = find(b"<?xml")?;
     let end = find(b"</plist>")? + b"</plist>".len();
-    let dict = plist::from_bytes::<plist::Dictionary>(profile.get(start..end)?).ok()?;
-    Some(dict.get("ExpirationDate")?.as_date()?.to_xml_format())
+    plist::from_bytes(profile.get(start..end)?).ok()
+}
+
+fn has_memory_limit(profile: &plist::Dictionary) -> bool {
+    profile
+        .get("Entitlements")
+        .and_then(plist::Value::as_dictionary)
+        .and_then(|e| e.get("com.apple.developer.kernel.increased-memory-limit"))
+        .and_then(plist::Value::as_boolean)
+        .unwrap_or(false)
 }
 
 async fn install(req: InstallRequest, progress: ProgressFn, ctx: Ctx) -> Result<Value, String> {
@@ -267,17 +287,34 @@ async fn install(req: InstallRequest, progress: ProgressFn, ctx: Ctx) -> Result<
         .map_err(|e| format!("Rejestracja urządzenia nieudana: {e}"))?;
 
     let report = move |p: f32| async move { progress(ctx.ptr(), 0.05 + f64::from(p) * 0.55) };
-    let (app, _) = store
-        .sign_app(
-            req.ipa_path.clone(),
-            Some(team),
-            false,
-            Some(report),
-            None,
-            Some(&info.udid),
-        )
-        .await
-        .map_err(|e| format!("Podpisywanie nieudane: {e}"))?;
+    let work = std::env::temp_dir().join("ariva-work");
+    let mut memory_limit = req.increased_memory_limit;
+    let app = loop {
+        // Podpisywanie zmienia pliki w miejscu, więc każda próba zaczyna od IPA.
+        let source = if req.mods.is_empty() {
+            req.ipa_path.clone()
+        } else {
+            mods::prepare(&req.ipa_path, &work, &req.mods)?
+        };
+        let signed = store
+            .sign_app(
+                source,
+                Some(team.clone()),
+                memory_limit,
+                Some(report),
+                None,
+                Some(&info.udid),
+            )
+            .await;
+        match signed {
+            Ok((app, _)) => break app,
+            // Gdy Apple odmówi limitu pamięci, instalujemy bez niego.
+            Err(e) if memory_limit && e.to_string().contains("increased memory") => {
+                memory_limit = false;
+            }
+            Err(e) => return Err(format!("Podpisywanie nieudane: {e}")),
+        }
+    };
 
     let description = describe(&app);
     let result = device
@@ -286,6 +323,7 @@ async fn install(req: InstallRequest, progress: ProgressFn, ctx: Ctx) -> Result<
         })
         .await;
     let _ = std::fs::remove_dir_all(&app);
+    let _ = std::fs::remove_dir_all(&work);
     result.map(|()| description)
 }
 
@@ -362,10 +400,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn expiration_is_read_from_wrapped_profile() {
-        let profile = b"\x30\x82junk<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>ExpirationDate</key><date>2026-12-12T10:00:00Z</date></dict></plist>junk";
-        assert_eq!(expiration(profile).as_deref(), Some("2026-12-12T10:00:00Z"));
-        assert_eq!(expiration(b"nothing"), None);
+    fn wrapped_profile_is_read() {
+        let profile = b"\x30\x82junk<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>Entitlements</key><dict><key>com.apple.developer.kernel.increased-memory-limit</key><true/></dict></dict></plist>junk";
+        assert!(has_memory_limit(&parse_profile(profile).unwrap()));
+        assert!(!has_memory_limit(&plist::Dictionary::new()));
+        assert!(parse_profile(b"nothing").is_none());
     }
 
     #[test]

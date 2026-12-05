@@ -51,6 +51,11 @@ struct RootView: View {
                 CertificateView(request: request)
             }
         }
+        .background {
+            Color.clear.sheet(item: $model.pending) { item in
+                OptionsView(item: item, memoryLimit: model.increasedMemoryLimit)
+            }
+        }
         .task { await model.reload() }
     }
 }

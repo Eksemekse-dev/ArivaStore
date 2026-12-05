@@ -1,0 +1,255 @@
+//! Dopisuje `LC_LOAD_DYLIB` do pliku Mach-O, bez zmiany jego rozmiaru.
+
+use std::{fs, ops::Range, path::Path, path::PathBuf};
+
+const MH_MAGIC_64: u32 = 0xfeed_facf;
+const FAT_MAGIC: u32 = 0xcafe_babe;
+const MH_DYLIB: u32 = 6;
+const CPU_ARM64: u32 = 0x0100_000c;
+const LC_SEGMENT_64: u32 = 0x19;
+const LC_LOAD_DYLIB: u32 = 0xc;
+const LC_LOAD_WEAK_DYLIB: u32 = 0x8000_0018;
+const LC_ENCRYPTION_INFO_64: u32 = 0x2c;
+const HEADER: usize = 32;
+
+const BROKEN: &str = "Uszkodzony lub nieobsługiwany plik Mach-O";
+
+fn le(data: &[u8], at: usize) -> Result<u32, String> {
+    let bytes = data.get(at..at + 4).ok_or(BROKEN)?;
+    Ok(u32::from_le_bytes(bytes.try_into().map_err(|_| BROKEN)?))
+}
+
+fn be(data: &[u8], at: usize) -> Result<u32, String> {
+    le(data, at).map(u32::swap_bytes)
+}
+
+fn put(data: &mut [u8], at: usize, value: u32) {
+    data[at..at + 4].copy_from_slice(&value.to_le_bytes());
+}
+
+/// Zakresy poszczególnych architektur w pliku (zwykłym lub „fat”).
+fn slices(data: &[u8]) -> Result<Vec<Range<usize>>, String> {
+    if be(data, 0)? != FAT_MAGIC {
+        return Ok(vec![Range { start: 0, end: data.len() }]);
+    }
+    (0..be(data, 4)? as usize)
+        .map(|i| {
+            let entry = 8 + i * 20;
+            let start = be(data, entry + 8)? as usize;
+            let end = start + be(data, entry + 12)? as usize;
+            if end > data.len() {
+                return Err(BROKEN.to_string());
+            }
+            Ok(start..end)
+        })
+        .collect()
+}
+
+/// (typ, pozycja, rozmiar) każdego polecenia ładowania.
+fn commands(slice: &[u8]) -> Result<Vec<(u32, usize, usize)>, String> {
+    if le(slice, 0)? != MH_MAGIC_64 {
+        return Err(BROKEN.into());
+    }
+    let mut at = HEADER;
+    let mut list = Vec::new();
+    for _ in 0..le(slice, 16)? {
+        let size = le(slice, at + 4)? as usize;
+        if size < 8 || at + size > slice.len() {
+            return Err(BROKEN.into());
+        }
+        list.push((le(slice, at)?, at, size));
+        at += size;
+    }
+    Ok(list)
+}
+
+fn dylib_name(slice: &[u8], at: usize, size: usize) -> Result<String, String> {
+    let offset = le(slice, at + 8)? as usize;
+    let raw = slice.get(at + offset..at + size).ok_or(BROKEN)?;
+    let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
+    Ok(String::from_utf8_lossy(&raw[..end]).into_owned())
+}
+
+fn inject_slice(slice: &mut [u8], path: &str) -> Result<(), String> {
+    let list = commands(slice)?;
+    // Pierwszy bajt danych za nagłówkami wyznacza wolne miejsce.
+    let mut limit = slice.len();
+    for &(kind, at, size) in &list {
+        match kind {
+            LC_ENCRYPTION_INFO_64 if le(slice, at + 16)? != 0 => {
+                return Err("Aplikacja jest zaszyfrowana (prosto z App Store). Potrzebny jest odszyfrowany IPA.".into());
+            }
+            LC_LOAD_DYLIB | LC_LOAD_WEAK_DYLIB if dylib_name(slice, at, size)? == path => {
+                return Ok(());
+            }
+            LC_SEGMENT_64 => {
+                for section in 0..le(slice, at + 64)? as usize {
+                    let offset = le(slice, at + 72 + section * 80 + 48)? as usize;
+                    if offset != 0 {
+                        limit = limit.min(offset);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let size = (24 + path.len() + 1).next_multiple_of(8);
+    let used = le(slice, 20)? as usize;
+    let start = HEADER + used;
+    if start + size > limit || slice.get(start..start + size).ok_or(BROKEN)?.iter().any(|&b| b != 0)
+    {
+        return Err("W pliku wykonywalnym nie ma miejsca na kolejny dylib".into());
+    }
+
+    put(slice, start, LC_LOAD_DYLIB);
+    put(slice, start + 4, size as u32);
+    put(slice, start + 8, 24);
+    put(slice, start + 12, 2);
+    put(slice, start + 16, 0x1_0000);
+    put(slice, start + 20, 0x1_0000);
+    slice[start + 24..start + 24 + path.len()].copy_from_slice(path.as_bytes());
+    let count = le(slice, 16)?;
+    put(slice, 16, count + 1);
+    put(slice, 20, (used + size) as u32);
+    Ok(())
+}
+
+pub fn inject(data: &mut [u8], path: &str) -> Result<(), String> {
+    for range in slices(data)? {
+        inject_slice(&mut data[range], path)?;
+    }
+    Ok(())
+}
+
+/// Sprawdza, czy to dylib arm64, i zwraca biblioteki, od których zależy.
+fn dependencies(data: &[u8]) -> Result<Vec<String>, String> {
+    for range in slices(data)? {
+        let slice = &data[range];
+        if le(slice, 0)? != MH_MAGIC_64 || le(slice, 4)? != CPU_ARM64 {
+            continue;
+        }
+        if le(slice, 12)? != MH_DYLIB {
+            break;
+        }
+        return commands(slice)?
+            .into_iter()
+            .filter(|c| c.0 == LC_LOAD_DYLIB)
+            .map(|(_, at, size)| dylib_name(slice, at, size))
+            .collect();
+    }
+    Err("To nie jest biblioteka dylib dla arm64".into())
+}
+
+/// Czy zależność będzie dostępna na telefonie bez jailbreaka.
+fn available(app: &Path, dependency: &str, injected: &[String]) -> bool {
+    if dependency.starts_with("/usr/lib/") || dependency.starts_with("/System/") {
+        return true;
+    }
+    if injected.iter().any(|n| dependency.ends_with(&format!("/{n}"))) {
+        return true;
+    }
+    ["@rpath/", "@executable_path/Frameworks/", "@loader_path/"]
+        .iter()
+        .filter_map(|prefix| dependency.strip_prefix(prefix))
+        .any(|rest| app.join("Frameworks").join(rest).exists())
+}
+
+pub fn inject_all(app: &Path, executable: &Path, dylibs: &[PathBuf]) -> Result<(), String> {
+    let frameworks = app.join("Frameworks");
+    fs::create_dir_all(&frameworks).map_err(|e| e.to_string())?;
+    let names: Vec<String> = dylibs
+        .iter()
+        .filter_map(|p| Some(p.file_name()?.to_str()?.to_string()))
+        .filter(|n| n.ends_with(".dylib"))
+        .collect();
+    if names.len() != dylibs.len() {
+        return Err("Obsługiwane są tylko pliki .dylib".into());
+    }
+
+    let mut binary = fs::read(executable).map_err(|e| e.to_string())?;
+    for (source, name) in dylibs.iter().zip(&names) {
+        let data = fs::read(source).map_err(|e| format!("{name}: {e}"))?;
+        let needed = dependencies(&data).map_err(|e| format!("{name}: {e}"))?;
+        // Własny install name biblioteki to LC_ID_DYLIB, więc nie ma go na liście.
+        if let Some(missing) = needed.iter().find(|d| !available(app, d, &names)) {
+            return Err(format!(
+                "{name} wymaga {missing}, czego nie ma w aplikacji. Tweaki pod jailbreak zwykle nie zadziałają."
+            ));
+        }
+        let target = frameworks.join(name);
+        if target.exists() {
+            return Err(format!("Aplikacja ma już plik Frameworks/{name}"));
+        }
+        fs::write(target, data).map_err(|e| e.to_string())?;
+        inject(&mut binary, &format!("@executable_path/Frameworks/{name}"))?;
+    }
+    fs::write(executable, binary).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Nagłówek + jeden segment z sekcją zaczynającą się od `data_offset`.
+    fn fake(data_offset: u32) -> Vec<u8> {
+        let mut file = vec![0u8; 1024];
+        put(&mut file, 0, MH_MAGIC_64);
+        put(&mut file, 16, 1);
+        put(&mut file, 20, 152);
+        put(&mut file, 32, LC_SEGMENT_64);
+        put(&mut file, 36, 152);
+        put(&mut file, 32 + 64, 1);
+        put(&mut file, 32 + 72 + 48, data_offset);
+        file
+    }
+
+    #[test]
+    fn adds_load_command_once() {
+        let mut file = fake(512);
+        inject(&mut file, "@executable_path/Frameworks/A.dylib").unwrap();
+        let once = file.clone();
+        inject(&mut file, "@executable_path/Frameworks/A.dylib").unwrap();
+        assert_eq!(file, once);
+        assert_eq!(file.len(), 1024);
+        let list = commands(&file).unwrap();
+        assert_eq!(list.len(), 2);
+        let (kind, at, size) = list[1];
+        assert_eq!(kind, LC_LOAD_DYLIB);
+        assert_eq!(dylib_name(&file, at, size).unwrap(), "@executable_path/Frameworks/A.dylib");
+    }
+
+    #[test]
+    fn refuses_when_no_room_or_not_macho() {
+        assert!(inject(&mut fake(200), "@executable_path/Frameworks/A.dylib").is_err());
+        assert!(inject(&mut [0u8; 64], "x").is_err());
+        assert!(inject(&mut [], "x").is_err());
+    }
+
+    /// Prawdziwy program i dylib z clanga: po wstrzyknięciu dylib musi się załadować.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn injected_binary_loads_the_dylib() {
+        use std::process::Command;
+        let app = std::env::temp_dir().join(format!("ariva-macho-{}", std::process::id()));
+        fs::create_dir_all(&app).unwrap();
+        fs::write(app.join("main.c"), "int main(void){return 0;}").unwrap();
+        fs::write(
+            app.join("tweak.c"),
+            "#include <unistd.h>\n__attribute__((constructor)) static void hi(void){write(1,\"wstrzykniety\",12);}",
+        )
+        .unwrap();
+        let run = |program: &str, args: &[&str]| {
+            let out = Command::new(program).args(args).current_dir(&app).output().unwrap();
+            assert!(out.status.success(), "{program}: {}", String::from_utf8_lossy(&out.stderr));
+            out.stdout
+        };
+        run("clang", &["-arch", "arm64", "main.c", "-o", "main", "-Wl,-headerpad,0x400"]);
+        run("clang", &["-arch", "arm64", "-dynamiclib", "tweak.c", "-o", "Tweak.dylib"]);
+        inject_all(&app, &app.join("main"), &[app.join("Tweak.dylib")]).unwrap();
+        run("codesign", &["-f", "-s", "-", "Frameworks/Tweak.dylib"]);
+        run("codesign", &["-f", "-s", "-", "main"]);
+        assert_eq!(run("./main", &[]), b"wstrzykniety");
+        fs::remove_dir_all(app).unwrap();
+    }
+}

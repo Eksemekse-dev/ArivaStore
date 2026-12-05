@@ -10,6 +10,8 @@ i instaluje bezpośrednio na telefonie. To osobny projekt, nie fork SideStore.
 - logowanie Apple ID z 2FA (kod na urządzeniu lub SMS),
 - źródła w formacie JSON zgodnym ze źródłami AltStore,
 - instalacja ze sklepu lub z pliku IPA,
+- przed instalacją: zmiana nazwy, bundle ID i ikony oraz wstrzykiwanie plików `.dylib`,
+- zwiększony limit pamięci (`increased-memory-limit`) dla instalowanych aplikacji,
 - odświeżanie podpisu i przypomnienie dzień przed wygaśnięciem,
 - pliki parowania RPPairing (iOS 26.4+) oraz klasyczne (starsze iOS),
 - wybór certyfikatu do unieważnienia po osiągnięciu limitu (błąd 7460),

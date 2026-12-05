@@ -10,6 +10,7 @@ final class Model: ObservableObject {
     @AppStorage("deviceIP") var deviceIP = "10.7.0.1"
     @AppStorage("rpPort") var rpPort = 49152
     @AppStorage("sources") private var sourceList = ""
+    @AppStorage("increasedMemoryLimit") var increasedMemoryLimit = true
 
     @Published var catalogs: [URL: Source] = [:]
     @Published var installed: [InstalledApp] = []
@@ -19,6 +20,7 @@ final class Model: ObservableObject {
     @Published var message: String?
     @Published var twoFactor: TwoFactorRequest?
     @Published var certificateChoice: CertificateRequest?
+    @Published var pending: PendingInstall?
     @Published var hasPairing = FileManager.default.fileExists(atPath: Paths.pairing.path)
 
     var sources: [URL] {
@@ -154,7 +156,7 @@ final class Model: ObservableObject {
             }
             let name = UUID().uuidString + ".ipa"
             try FileManager.default.moveItem(at: file, to: Paths.ipas.appendingPathComponent(name))
-            try await self.sideload(ipa: name, title: app.name)
+            self.pending = PendingInstall(ipa: name, title: app.name)
         }
     }
 
@@ -164,12 +166,30 @@ final class Model: ObservableObject {
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             let name = UUID().uuidString + ".ipa"
             try FileManager.default.copyItem(at: url, to: Paths.ipas.appendingPathComponent(name))
-            try await self.sideload(ipa: name, title: url.deletingPathExtension().lastPathComponent)
+            self.pending = PendingInstall(ipa: name, title: url.deletingPathExtension().lastPathComponent)
         }
     }
 
+    func confirm(_ item: PendingInstall, options: InstallOptions) {
+        pending = nil
+        run("Instalowanie \(item.title)…") {
+            try await self.sideload(ipa: item.ipa, title: item.title, options: options)
+        }
+    }
+
+    func cancel(_ item: PendingInstall) {
+        pending = nil
+        Paths.remove(ipa: item.ipa)
+    }
+
+    private func options(for app: InstalledApp) -> InstallOptions {
+        app.options ?? InstallOptions(increasedMemoryLimit: increasedMemoryLimit)
+    }
+
     func refresh(_ app: InstalledApp) {
-        run("Odświeżanie \(app.name)…") { try await self.sideload(ipa: app.ipa, title: app.name) }
+        run("Odświeżanie \(app.name)…") {
+            try await self.sideload(ipa: app.ipa, title: app.name, options: self.options(for: app))
+        }
     }
 
     func refreshAll() {
@@ -177,14 +197,16 @@ final class Model: ObservableObject {
         let own = Bundle.main.bundleIdentifier
         let apps = installed.filter { $0.bundleID != own } + installed.filter { $0.bundleID == own }
         run("Odświeżanie…") {
-            for app in apps { try await self.sideload(ipa: app.ipa, title: app.name) }
+            for app in apps {
+                try await self.sideload(ipa: app.ipa, title: app.name, options: self.options(for: app))
+            }
         }
     }
 
-    private func sideload(ipa: String, title: String) async throws {
+    private func sideload(ipa: String, title: String, options: InstallOptions) async throws {
         let file = Paths.ipas.appendingPathComponent(ipa)
         var keep = installed.contains { $0.ipa == ipa }
-        defer { if !keep { try? FileManager.default.removeItem(at: file) } }
+        defer { if !keep { Paths.remove(ipa: ipa) } }
 
         if teamID == nil {
             guard let password = Keychain.load(), !email.isEmpty else {
@@ -198,6 +220,14 @@ final class Model: ObservableObject {
         progress = 0
         var request = try deviceRequest()
         request["ipa_path"] = file.path
+        request["increased_memory_limit"] = options.increasedMemoryLimit
+        let mods = Paths.mods(ipa)
+        request["mods"] = [
+            "name": options.name,
+            "bundle_id": options.bundleID,
+            "icon_files": options.hasIcon ? iconSizes.map { mods.appendingPathComponent($0.name).path } : [],
+            "dylibs": options.dylibs.map { mods.appendingPathComponent($0).path },
+        ] as [String: Any]
         // Przy instalacji samego siebie iOS zamyka proces, zanim wróci wynik.
         UserDefaults.standard.set(ipa, forKey: "pendingIPA")
         UserDefaults.standard.set(Date(), forKey: "pendingDate")
@@ -214,16 +244,20 @@ final class Model: ObservableObject {
             name: result.name ?? title,
             version: result.version,
             expires: result.expires.flatMap { ISO8601DateFormatter().date(from: $0) },
-            ipa: ipa)
+            ipa: ipa,
+            options: options)
         keep = true
         try save(record)
+        if options.increasedMemoryLimit && result.memory_limit != true {
+            message = "Zainstalowano, ale Apple nie przyznało zwiększonego limitu pamięci."
+        }
     }
 
     private func save(_ record: InstalledApp) throws {
         let bundleID = record.bundleID
         let ipa = record.ipa
         if let old = installed.first(where: { $0.bundleID == bundleID }), old.ipa != ipa {
-            try? FileManager.default.removeItem(at: Paths.ipas.appendingPathComponent(old.ipa))
+            Paths.remove(ipa: old.ipa)
         }
         installed.removeAll { $0.bundleID == bundleID }
         installed.append(record)
@@ -252,7 +286,7 @@ final class Model: ObservableObject {
 
     /// Usuwa wpis i zachowany plik IPA; aplikację usuwa się z ekranu początkowego.
     func forget(_ app: InstalledApp) {
-        try? FileManager.default.removeItem(at: Paths.ipas.appendingPathComponent(app.ipa))
+        Paths.remove(ipa: app.ipa)
         installed.removeAll { $0.bundleID == app.bundleID }
         try? JSONEncoder().encode(installed).write(to: Paths.installed, options: .atomic)
     }

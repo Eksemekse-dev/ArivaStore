@@ -191,6 +191,14 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Toggle("Zwiększony limit pamięci", isOn: model.$increasedMemoryLimit)
+                } header: {
+                    Text("Instalacja")
+                } footer: {
+                    Text("ArivaStore prosi Apple o to uprawnienie dla każdej instalowanej i odświeżanej aplikacji.")
+                }
+
+                Section {
                     TextField("Serwer anisette (puste = domyślny)", text: model.$anisetteURL)
                     TextField("X-Mme-Client-Info (puste = domyślny)", text: model.$clientInfo, axis: .vertical)
                     TextField("User-Agent (puste = domyślny)", text: model.$userAgent, axis: .vertical)

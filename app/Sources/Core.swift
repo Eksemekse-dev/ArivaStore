@@ -112,6 +112,7 @@ enum Core {
         let name: String?
         let version: String?
         let expires: String?
+        let memory_limit: Bool?
     }
 
     private static func decode<T: Decodable>(_ pointer: UnsafeMutablePointer<CChar>?) throws -> T {

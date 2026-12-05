@@ -28,6 +28,22 @@ struct StoreApp: Decodable, Identifiable {
     var latestURL: URL? { versions?.first?.downloadURL ?? downloadURL }
 }
 
+/// Zmiany nakładane przy każdym podpisaniu, także przy odświeżaniu.
+struct InstallOptions: Codable {
+    var name = ""
+    var bundleID = ""
+    var hasIcon = false
+    var dylibs: [String] = []
+    var increasedMemoryLimit = true
+}
+
+/// IPA czekające na wybór opcji instalacji.
+struct PendingInstall: Identifiable {
+    var id: String { ipa }
+    let ipa: String
+    let title: String
+}
+
 struct InstalledApp: Codable, Identifiable {
     var id: String { bundleID }
     let bundleID: String
@@ -36,6 +52,7 @@ struct InstalledApp: Codable, Identifiable {
     var expires: Date?
     /// Nazwa zachowanego pliku IPA, potrzebnego do odświeżenia.
     var ipa: String
+    var options: InstallOptions?
 }
 
 enum Paths {
@@ -46,6 +63,13 @@ enum Paths {
     }()
 
     static var ipas: URL { directory("ipa") }
+    /// Ikona i dyliby należące do konkretnego pliku IPA.
+    static func mods(_ ipa: String) -> URL { directory("mods-" + ipa) }
+
+    static func remove(ipa: String) {
+        try? FileManager.default.removeItem(at: ipas.appendingPathComponent(ipa))
+        try? FileManager.default.removeItem(at: root.appendingPathComponent("mods-" + ipa))
+    }
     static var pairing: URL { root.appendingPathComponent("pairing.plist") }
     static var installed: URL { root.appendingPathComponent("installed.json") }
 
