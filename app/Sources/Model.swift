@@ -468,12 +468,11 @@ final class Model: ObservableObject {
 
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             DispatchQueue.global(qos: .userInitiated).async {
-                var nsErr: NSError?
-                let ok = ArivaSecuritySigner.signGuestBundle(at: appURL, p12Data: p12Data, password: p12Pass, error: &nsErr)
-                if ok {
+                do {
+                    try ArivaSecuritySigner.signGuestBundle(at: appURL, p12Data: p12Data, password: p12Pass)
                     continuation.resume()
-                } else {
-                    continuation.resume(throwing: nsErr ?? CoreError(message: "Nie udało się podpisać pakietu .app."))
+                } catch {
+                    continuation.resume(throwing: error)
                 }
             }
         }

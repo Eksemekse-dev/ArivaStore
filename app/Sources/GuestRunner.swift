@@ -147,8 +147,7 @@ enum GuestBinaryLoader {
         if magicBE == 0xcafe_babe {
             let nfat = Int(UInt32(bigEndian: header.subdata(in: 4..<8).withUnsafeBytes { $0.load(as: UInt32.self) }))
             guard nfat > 0, nfat < 16 else { return false }
-            let fatTable = (try? handle.readData(ofLength: nfat * 20)) ?? Data()
-            _ = fatTable
+
             try? handle.seek(toOffset: 8)
             let entries = handle.readData(ofLength: nfat * 20)
             for i in 0..<nfat {
