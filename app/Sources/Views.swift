@@ -258,72 +258,6 @@ struct InstalledView: View {
     }
 }
 
-struct ShortcutSetupView: View {
-    @EnvironmentObject var model: Model
-    let app: InstalledApp
-    @State private var copiedURL = false
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    Text("ArivaStore automatycznie generuje gotowy skrót z akcjami URL + Otwórz URL i parametrem start=\"\(app.name)\", a także rejestruje akcję systemową w aplikacji Skróty (AppIntents).")
-                        .font(.subheadline)
-                } header: {
-                    Text("Automatyczny skrót")
-                }
-
-                if let url = model.launchRedirectURL(for: app) {
-                    Section("Wygenerowane dane otwarcia") {
-                        LabeledContent("Nazwa skrótu", value: ArivaShortcutBuilder.shortcutTitle(for: app.name, universal: false))
-                        Text("1. URL: \(url.absoluteString)")
-                            .font(.caption.monospaced())
-                            .textSelection(.enabled)
-                        Text("2. Otwórz URL w Safari → arivastore://start?app=\(app.name)")
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                        Button(copiedURL ? "Skopiowano adres otwarcia" : "Kopiuj adres otwarcia") {
-                            UIPasteboard.general.string = url.absoluteString
-                            copiedURL = true
-                        }
-                    }
-                }
-
-                Section {
-                    Button("Utwórz i zaimportuj skrót „Ariva - \(app.name)”") {
-                        model.createShortcutAndImport(app, universal: false)
-                    }
-                    Button("Utwórz uniwersalny skrót „ArivaStart”") {
-                        model.createShortcutAndImport(app, universal: true)
-                    }
-                    if let fileURL = model.generatedPerAppShortcutURL {
-                        ShareLink(item: fileURL) {
-                            Label("Zapisz lub udostępnij plik .shortcut", systemImage: "square.and.arrow.up")
-                        }
-                    }
-                    Button("Wyłącz Arivę i uruchom \(app.name) teraz") {
-                        model.launchDirectlyAndColdBoot(app)
-                    }
-                } footer: {
-                    Text("Wygenerowany plik .shortcut zawiera gotowe akcje i dokładny adres otwarcia dla tej aplikacji.")
-                }
-            }
-            .navigationTitle("Skrót uruchamiania")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Anuluj") { model.shortcutSetupApp = nil }
-                }
-            }
-            .onAppear {
-                if model.generatedPerAppShortcutURL == nil {
-                    model.prepareShortcutFiles(for: app)
-                }
-            }
-        }
-    }
-}
-
 struct JITActivatorView: View {
     @EnvironmentObject var model: Model
     @State private var selectedAppID: String = ""
@@ -441,24 +375,10 @@ struct SettingsView: View {
                             Text(script.name).tag(script.name)
                         }
                     }
-                    TextField("Strona przekierowania (launch.html)", text: model.$launcherWebURL)
+                    TextField("Własna strona przekierowania (puste = wbudowana)", text: model.$launcherWebURL)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    LabeledContent("Skrót ArivaStart", value: model.hasLauncherShortcut ? "Utworzony" : "Brak")
-                    if let sampleApp = model.installed.first(where: { $0.target == .ariva }) {
-                        Button("Utwórz i zaimportuj skrót dla \(sampleApp.name)") {
-                            model.createShortcutAndImport(sampleApp, universal: false)
-                        }
-                    }
-                    if let universalURL = model.generatedUniversalShortcutURL {
-                        ShareLink(item: universalURL) {
-                            Label("Udostępnij ArivaStart.shortcut", systemImage: "square.and.arrow.up")
-                        }
-                    }
-                    if model.hasLauncherShortcut {
-                        Button("Resetuj skrót") { model.hasLauncherShortcut = false }
-                    }
                 } header: {
                     Text("Debugger Ariva i Auto-JIT")
                 } footer: {

@@ -449,10 +449,19 @@ fn unpack_ipa(req: UnpackRequest) -> Result<Value, String> {
         .find(|path| path.is_dir() && path.extension().is_some_and(|e| e == "app"))
         .ok_or("W pliku IPA nie znaleziono pakietu .app")?;
 
-    let info = plist::Value::from_file(app.join("Info.plist"))
+    let mut info = plist::Value::from_file(app.join("Info.plist"))
         .ok()
         .and_then(plist::Value::into_dictionary)
         .unwrap_or_default();
+    if let Some(exe_name) = info.get("CFBundleExecutable").and_then(plist::Value::as_string).map(str::to_string) {
+        if let Ok(Some(entry_offset)) = macho::convert_to_dylib(&app.join(&exe_name)) {
+            info.insert(
+                "ArivaEntryOffset".to_string(),
+                plist::Value::Integer((entry_offset as i64).into()),
+            );
+            let _ = plist::Value::Dictionary(info.clone()).to_file_binary(app.join("Info.plist"));
+        }
+    }
     let text = |key: &str| info.get(key).and_then(plist::Value::as_string);
 
     Ok(json!({

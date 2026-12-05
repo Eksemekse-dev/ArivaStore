@@ -75,9 +75,31 @@ enum JITEngine {
     ) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    try runSync(
+                        script: script,
+                        app: app,
+                        deviceRequest: deviceRequest,
+                        onLaunch: onLaunch,
+                        onLog: onLog
+                    )
+                    continuation.resume()
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    static func runSync(
+        script: JITScript,
+        app: InstalledApp,
+        deviceRequest: [String: Any]?,
+        onLaunch: Bool,
+        onLog: @escaping (String) -> Void
+    ) throws {
                 guard let jsContext = JSContext() else {
-                    continuation.resume(throwing: CoreError(message: "Nie można zainicjalizować silnika JavaScriptCore."))
-                    return
+                    throw CoreError(message: "Nie można zainicjalizować silnika JavaScriptCore.")
                 }
 
                 var scriptError: String?
@@ -142,24 +164,18 @@ enum JITEngine {
 
                 jsContext.evaluateScript(script.code)
                 if let scriptError {
-                    continuation.resume(throwing: CoreError(message: scriptError))
-                    return
+                    throw CoreError(message: scriptError)
                 }
 
                 let entry = jsContext.objectForKeyedSubscript("activate")
                 let fn = (entry != nil && !entry!.isUndefined) ? entry : jsContext.objectForKeyedSubscript("main")
                 guard let fn, !fn.isUndefined else {
-                    continuation.resume(throwing: CoreError(message: "Skrypt \(script.name) musi definiować funkcję activate(ctx, arivaDebug)."))
-                    return
+                    throw CoreError(message: "Skrypt \(script.name) musi definiować funkcję activate(ctx, arivaDebug).")
                 }
 
                 _ = fn.call(withArguments: [ctxObj, bridge])
                 if let scriptError {
-                    continuation.resume(throwing: CoreError(message: scriptError))
-                    return
+                    throw CoreError(message: scriptError)
                 }
-                continuation.resume()
-            }
-        }
     }
 }

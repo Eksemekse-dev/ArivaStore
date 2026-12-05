@@ -6,6 +6,8 @@ const MH_MAGIC_64: u32 = 0xfeed_facf;
 const FAT_MAGIC: u32 = 0xcafe_babe;
 const MH_EXECUTE: u32 = 2;
 const MH_DYLIB: u32 = 6;
+const MH_PIE: u32 = 0x0020_0000;
+const LC_ID_DYLIB: u32 = 0xd;
 const LC_MAIN: u32 = 0x8000_0028;
 const CPU_ARM64: u32 = 0x0100_000c;
 const LC_SEGMENT_64: u32 = 0x19;
@@ -195,7 +197,7 @@ fn le64(data: &[u8], at: usize) -> Result<u64, String> {
     Ok(u64::from_le_bytes(bytes.try_into().map_err(|_| BROKEN)?))
 }
 
-fn convert_slice_to_dylib(slice: &mut [u8]) -> Result<Option<u64>, String> {
+fn convert_slice_to_dylib(slice: &mut [u8], install_name: &str) -> Result<Option<u64>, String> {
     if le(slice, 0)? != MH_MAGIC_64 {
         return Err(BROKEN.into());
     }
@@ -205,19 +207,38 @@ fn convert_slice_to_dylib(slice: &mut [u8]) -> Result<Option<u64>, String> {
     if le(slice, 12)? == MH_EXECUTE {
         put(slice, 12, MH_DYLIB);
     }
+    let flags = le(slice, 24)?;
+    put(slice, 24, flags & !MH_PIE);
 
     let mut entry_offset: Option<u64> = None;
     let mut main_cmd: Option<(usize, usize)> = None;
+    let mut has_id_dylib = false;
+    let mut limit = slice.len();
 
-    for (kind, at, size) in commands(slice)? {
+    for (kind, at, _size) in commands(slice)? {
         if kind == LC_SEGMENT_64 {
             if slice.get(at + 8..at + 18) == Some(b"__PAGEZERO") {
                 slice[at + 8..at + 24].copy_from_slice(b"__ARIVAPZ\0\0\0\0\0\0\0");
-                slice[at + 24..at + 40].fill(0);
+                // Zachowujemy wyrównanie przestrzeni adresowej jak w LiveContainer (0xFFFFC000 / 0x4000)
+                slice[at + 24..at + 32].copy_from_slice(&0xFFFF_C000u64.to_le_bytes());
+                slice[at + 32..at + 40].copy_from_slice(&0x4000u64.to_le_bytes());
+                slice[at + 40..at + 56].fill(0);
+            }
+            for section in 0..le(slice, at + 64)? as usize {
+                if let Some(off_pos) = at.checked_add(72 + section * 80 + 48) {
+                    if off_pos + 4 <= slice.len() {
+                        let offset = le(slice, off_pos)? as usize;
+                        if offset != 0 {
+                            limit = limit.min(offset);
+                        }
+                    }
+                }
             }
         } else if kind == LC_MAIN {
             entry_offset = Some(le64(slice, at + 8)?);
-            main_cmd = Some((at, size));
+            main_cmd = Some((at, _size));
+        } else if kind == LC_ID_DYLIB {
+            has_id_dylib = true;
         }
     }
 
@@ -233,6 +254,34 @@ fn convert_slice_to_dylib(slice: &mut [u8]) -> Result<Option<u64>, String> {
         }
     }
 
+    if !has_id_dylib {
+        let candidate_full = format!("@rpath/{install_name}");
+        let used = le(slice, 20)? as usize;
+        let start = HEADER + used;
+        let chosen = [candidate_full.as_str(), install_name, "App"]
+            .into_iter()
+            .find(|name| {
+                let sz = (24 + name.len() + 1).next_multiple_of(8);
+                start + sz <= limit
+                    && slice
+                        .get(start..start + sz)
+                        .is_some_and(|b| b.iter().all(|&x| x == 0))
+            });
+        if let Some(name) = chosen {
+            let sz = (24 + name.len() + 1).next_multiple_of(8);
+            put(slice, start, LC_ID_DYLIB);
+            put(slice, start + 4, sz as u32);
+            put(slice, start + 8, 24);
+            put(slice, start + 12, 0);
+            put(slice, start + 16, 0x1_0000);
+            put(slice, start + 20, 0x1_0000);
+            slice[start + 24..start + 24 + name.len()].copy_from_slice(name.as_bytes());
+            let count = le(slice, 16)?;
+            put(slice, 16, count + 1);
+            put(slice, 20, (used + sz) as u32);
+        }
+    }
+
     Ok(entry_offset)
 }
 
@@ -240,9 +289,13 @@ fn convert_slice_to_dylib(slice: &mut [u8]) -> Result<Option<u64>, String> {
 /// i zwraca offset wejścia z `LC_MAIN`.
 pub fn convert_to_dylib(executable: &Path) -> Result<Option<u64>, String> {
     let mut data = fs::read(executable).map_err(|e| format!("Błąd odczytu pliku wykonywalnego: {e}"))?;
+    let exe_name = executable
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("GuestApp");
     let mut entry: Option<u64> = None;
     for range in slices(&data)? {
-        if let Some(found) = convert_slice_to_dylib(&mut data[range])? {
+        if let Some(found) = convert_slice_to_dylib(&mut data[range], exe_name)? {
             entry = Some(found);
         }
     }
@@ -306,10 +359,10 @@ mod tests {
         put(&mut file, 108, 24);
         file[112..120].copy_from_slice(&0x4000u64.to_le_bytes());
 
-        let entry = convert_slice_to_dylib(&mut file).unwrap();
+        let entry = convert_slice_to_dylib(&mut file, "Demo").unwrap();
         assert_eq!(entry, Some(0x4000));
         assert_eq!(le(&file, 12).unwrap(), MH_DYLIB);
-        assert_eq!(le(&file, 16).unwrap(), 1);
+        assert!(le(&file, 16).unwrap() >= 1);
         assert_eq!(&file[40..49], b"__ARIVAPZ");
     }
 

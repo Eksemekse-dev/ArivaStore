@@ -5,6 +5,7 @@ import UIKit
 final class LaunchCoordinator: ObservableObject {
     static let shared = LaunchCoordinator()
     @Published var guestRequest: GuestLaunchRequest?
+    var bootError: String?
 
     private init() {
         guestRequest = GuestLaunchRequest.parse(from: CommandLine.arguments)
@@ -40,7 +41,6 @@ final class ArivaAppDelegate: NSObject, UIApplicationDelegate {
     }
 }
 
-@main
 struct ArivaStoreApp: App {
     @UIApplicationDelegateAdaptor(ArivaAppDelegate.self) private var delegate
     @StateObject private var launchCoordinator = LaunchCoordinator.shared
@@ -49,7 +49,6 @@ struct ArivaStoreApp: App {
         WindowGroup {
             Group {
                 if let guest = launchCoordinator.guestRequest {
-                    // Lekki tryb bez GUI ArivaStore i bez procesów sklepu
                     GuestBootstrapView(request: guest)
                 } else {
                     StoreShellView()
@@ -67,7 +66,14 @@ struct ArivaStoreApp: App {
 struct StoreShellView: View {
     @StateObject private var model = Model()
     var body: some View {
-        RootView().environmentObject(model)
+        RootView()
+            .environmentObject(model)
+            .onAppear {
+                if let err = LaunchCoordinator.shared.bootError {
+                    LaunchCoordinator.shared.bootError = nil
+                    model.message = err
+                }
+            }
     }
 }
 
@@ -122,11 +128,6 @@ struct RootView: View {
         .background {
             Color.clear.sheet(item: $model.pending) { item in
                 OptionsView(item: item, memoryLimit: model.increasedMemoryLimit)
-            }
-        }
-        .background {
-            Color.clear.sheet(item: $model.shortcutSetupApp) { app in
-                ShortcutSetupView(app: app)
             }
         }
         .task { await model.reload() }

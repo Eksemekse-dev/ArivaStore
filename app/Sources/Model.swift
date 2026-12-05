@@ -14,8 +14,7 @@ final class Model: ObservableObject {
     @AppStorage("increasedMemoryLimit") var increasedMemoryLimit = true
     @AppStorage("autoJITDefault") var autoJITDefault = true
     @AppStorage("defaultJITScript") var defaultJITScript = "universal.js"
-    @AppStorage("hasLauncherShortcut") var hasLauncherShortcut = false
-    @AppStorage("launcherWebURL") var launcherWebURL = "https://ais-pre-wsikjtppx3rhzlo7nvvjgm-742082803261.europe-west2.run.app/launch.html"
+    @AppStorage("launcherWebURL") var launcherWebURL = ""
 
     @Published var catalogs: [URL: Source] = [:]
     @Published var installed: [InstalledApp] = []
@@ -27,9 +26,6 @@ final class Model: ObservableObject {
     @Published var certificateChoice: CertificateRequest?
     @Published var targetChoice: PendingTargetChoice?
     @Published var pending: PendingInstall?
-    @Published var shortcutSetupApp: InstalledApp?
-    @Published var generatedPerAppShortcutURL: URL?
-    @Published var generatedUniversalShortcutURL: URL?
     @Published var hasPairing = FileManager.default.fileExists(atPath: Paths.pairing.path)
 
     @Published var jitScripts: [JITScript] = []
@@ -395,7 +391,7 @@ final class Model: ObservableObject {
         try? JSONEncoder().encode(installed).write(to: Paths.installed, options: .atomic)
     }
 
-    // MARK: Zimny start aplikacji w Ariva przez skrót + stronę przekierowania
+    // MARK: Zimny start aplikacji w Ariva przez stronę przekierowania (bez Skrótów)
 
     func setAutoJIT(for app: InstalledApp, enabled: Bool) {
         guard let idx = installed.firstIndex(where: { $0.id == app.id }) else { return }
@@ -410,97 +406,20 @@ final class Model: ObservableObject {
     }
 
     func launchInAriva(_ app: InstalledApp) {
-        if !hasLauncherShortcut {
-            prepareShortcutFiles(for: app)
-            shortcutSetupApp = app
-            return
-        }
         run("Przygotowanie uruchomienia \(app.name)…") {
-            try await self.signAndColdBootViaShortcut(app)
+            try await self.signAndColdBootViaWebpage(app)
         }
-    }
-
-    @discardableResult
-    func prepareShortcutFiles(for app: InstalledApp) -> (perApp: URL, universal: URL)? {
-        guard let webURL = launchRedirectURL(for: app) else { return nil }
-        guard let files = try? ArivaShortcutBuilder.writeShortcutFiles(
-            for: app,
-            launchURLString: webURL.absoluteString
-        ) else {
-            return nil
-        }
-        generatedPerAppShortcutURL = files.perApp
-        generatedUniversalShortcutURL = files.universal
-        return files
-    }
-
-    func createShortcutAndImport(_ app: InstalledApp, universal: Bool = false) {
-        run("Generowanie i import skrótu dla \(app.name)…") {
-            try await self.signGuestAppIfNeeded(app)
-
-            guard let webURL = self.launchRedirectURL(for: app) else {
-                throw CoreError(message: "Niepoprawny adres strony przekierowania launchera w Ustawieniach.")
-            }
-            let perAppData = try ArivaShortcutBuilder.buildBinaryShortcut(
-                launchURLString: webURL.absoluteString,
-                universal: false
-            )
-            let universalData = try ArivaShortcutBuilder.buildBinaryShortcut(
-                launchURLString: webURL.absoluteString,
-                universal: true
-            )
-            if let files = try? ArivaShortcutBuilder.writeShortcutFiles(
-                for: app,
-                launchURLString: webURL.absoluteString
-            ) {
-                self.generatedPerAppShortcutURL = files.perApp
-                self.generatedUniversalShortcutURL = files.universal
-            }
-
-            let port = try await LocalShortcutServer.shared.serve(
-                perAppData: perAppData,
-                universalData: universalData
-            )
-            let endpoint = universal ? "ArivaStart.shortcut" : "app.shortcut"
-            let shortcutTitle = ArivaShortcutBuilder.shortcutTitle(for: app.name, universal: universal)
-            let localShortcutURL = "http://127.0.0.1:\(port)/\(endpoint)"
-
-            var importComps = URLComponents(string: "shortcuts://import-shortcut")
-            importComps?.queryItems = [
-                URLQueryItem(name: "url", value: localShortcutURL),
-                URLQueryItem(name: "name", value: shortcutTitle),
-                URLQueryItem(name: "silent", value: "true"),
-            ]
-
-            self.hasLauncherShortcut = true
-            self.shortcutSetupApp = nil
-
-            guard let importURL = importComps?.url, await UIApplication.shared.open(importURL) else {
-                throw CoreError(message: "Nie udało się otworzyć aplikacji Skróty. Możesz udostępnić lub zapisać plik .shortcut ręcznie.")
-            }
-        }
-    }
-
-    func launchDirectlyAndColdBoot(_ app: InstalledApp) {
-        shortcutSetupApp = nil
-        hasLauncherShortcut = true
-        run("Uruchamianie \(app.name)…") {
-            try await self.signAndColdBootViaShortcut(app, bypassShortcut: true)
-        }
-    }
-
-    func launchRedirectURL(for app: InstalledApp) -> URL? {
-        var comps = URLComponents(string: launcherWebURL.trimmingCharacters(in: .whitespacesAndNewlines))
-        comps?.queryItems = [
-            URLQueryItem(name: "app", value: app.name),
-            URLQueryItem(name: "jit", value: app.autoJITOnLaunch ? "1" : "0"),
-            URLQueryItem(name: "script", value: app.jitScriptIdOrDefault),
-        ]
-        return comps?.url
     }
 
     private func signGuestAppIfNeeded(_ app: InstalledApp) async throws {
-        if !app.signedWithCert, let appPath = app.appPath {
+        guard let appURL = GuestBinaryLoader.resolveAppURL(for: app) else {
+            throw CoreError(message: "Nie znaleziono rozpakowanego pakietu .app dla \(app.name).")
+        }
+        let exeURL = GuestBinaryLoader.executableURL(for: app)
+        let isDylib = exeURL.map { GuestBinaryLoader.isMachODylib(at: $0) } ?? false
+        let hasProvision = FileManager.default.fileExists(atPath: appURL.appendingPathComponent("embedded.mobileprovision").path)
+
+        if !app.signedWithCert || !isDylib || !hasProvision {
             if teamID == nil {
                 guard let password = Keychain.load(), !email.isEmpty else {
                     throw CoreError(message: "Zaloguj się na Apple ID w Ustawieniach, aby podpisać plik .app certyfikatem.")
@@ -508,53 +427,80 @@ final class Model: ObservableObject {
                 busy = "Logowanie…"
                 try await signIn(password: password)
             }
-            busy = "Podpisywanie \(app.name).app certyfikatem…"
+            busy = "Konwersja i podpisywanie \(app.name).app certyfikatem…"
             var req = optionalDeviceRequest()
-            req["app_path"] = appPath
+            req["app_path"] = appURL.path
             _ = try await Core.signGuestApp(req)
             if let idx = installed.firstIndex(where: { $0.id == app.id }) {
                 installed[idx].signedWithCert = true
+                installed[idx].appPath = appURL.path
                 try? JSONEncoder().encode(installed).write(to: Paths.installed, options: .atomic)
             }
         }
     }
 
-    private func signAndColdBootViaShortcut(_ app: InstalledApp, bypassShortcut: Bool = false) async throws {
+    private func buildColdBootSchemeURL(for app: InstalledApp) -> String {
+        var comps = URLComponents()
+        comps.scheme = "arivastore"
+        comps.host = "start"
+        comps.queryItems = [
+            URLQueryItem(name: "app", value: app.name),
+            URLQueryItem(name: "jit", value: app.autoJITOnLaunch ? "1" : "0"),
+            URLQueryItem(name: "script", value: app.jitScriptIdOrDefault),
+        ]
+        return comps.url?.absoluteString ?? "arivastore://start"
+    }
+
+    private func signAndColdBootViaWebpage(_ app: InstalledApp) async throws {
         try await signGuestAppIfNeeded(app)
 
-        guard let webURL = launchRedirectURL(for: app) else {
-            throw CoreError(message: "Niepoprawny adres strony przekierowania launchera w Ustawieniach.")
-        }
+        // Zapisujemy dane startowe dla `main.swift` przed otwarciem strony i zamknięciem ArivaStore.
+        PendingColdBoot.save(
+            appName: app.name,
+            jit: app.autoJITOnLaunch,
+            scriptName: app.jitScriptIdOrDefault,
+            ttlSeconds: 30
+        )
 
-        if !bypassShortcut {
-            var perAppComps = URLComponents(string: "shortcuts://run-shortcut")
-            perAppComps?.queryItems = [
-                URLQueryItem(name: "name", value: ArivaShortcutBuilder.shortcutTitle(for: app.name, universal: false)),
-            ]
+        let schemeURL = buildColdBootSchemeURL(for: app)
+        let customBase = launcherWebURL.trimmingCharacters(in: .whitespacesAndNewlines)
 
-            var universalComps = URLComponents(string: "shortcuts://run-shortcut")
-            universalComps?.queryItems = [
-                URLQueryItem(name: "name", value: "ArivaStart"),
-                URLQueryItem(name: "input", value: "text"),
-                URLQueryItem(name: "text", value: webURL.absoluteString),
-            ]
-
-            if let perAppURL = perAppComps?.url, await UIApplication.shared.open(perAppURL) {
-                try? await Task.sleep(nanoseconds: 250_000_000)
-                exit(0)
-            }
-            if let universalURL = universalComps?.url, await UIApplication.shared.open(universalURL) {
-                try? await Task.sleep(nanoseconds: 250_000_000)
-                exit(0)
+        let bgTask = UIApplication.shared.beginBackgroundTask(withName: "ArivaColdBoot")
+        defer {
+            if bgTask != .invalid {
+                UIApplication.shared.endBackgroundTask(bgTask)
             }
         }
 
-        if await UIApplication.shared.open(webURL) {
-            try? await Task.sleep(nanoseconds: 250_000_000)
-            exit(0)
-        } else {
-            throw CoreError(message: "Nie udało się uruchomić skrótu ani strony przekierowania.")
+        if !customBase.isEmpty, var comps = URLComponents(string: customBase) {
+            comps.queryItems = [
+                URLQueryItem(name: "app", value: app.name),
+                URLQueryItem(name: "jit", value: app.autoJITOnLaunch ? "1" : "0"),
+                URLQueryItem(name: "script", value: app.jitScriptIdOrDefault),
+            ]
+            if let url = comps.url, await UIApplication.shared.open(url) {
+                try? await Task.sleep(nanoseconds: 350_000_000)
+                exit(0)
+            }
         }
+
+        let servedBox = ServedFlag()
+        let pageURL = try await LocalLaunchServer.shared.start(appName: app.name, schemeURL: schemeURL) {
+            servedBox.mark()
+        }
+
+        guard await UIApplication.shared.open(pageURL) else {
+            LocalLaunchServer.shared.stop()
+            throw CoreError(message: "Nie udało się otworzyć strony przekierowania w Safari.")
+        }
+
+        // Czekamy aż Safari pobierze `launch.html` z lokalnego serwera (max ~1.2s), potem zamykamy ArivaStore.
+        for _ in 0..<24 {
+            if servedBox.isDone { break }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        try? await Task.sleep(nanoseconds: 180_000_000)
+        exit(0)
     }
 
     func importJITScript(from url: URL) {
@@ -621,5 +567,20 @@ final class Model: ObservableObject {
 private extension InstalledApp {
     var jitScriptIdOrDefault: String {
         jitScriptName.isEmpty ? "universal.js" : jitScriptName
+    }
+}
+
+private final class ServedFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done = false
+    func mark() {
+        lock.lock()
+        done = true
+        lock.unlock()
+    }
+    var isDone: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return done
     }
 }
