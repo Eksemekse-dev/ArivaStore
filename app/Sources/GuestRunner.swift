@@ -251,7 +251,8 @@ enum GuestBinaryLoader {
 
         let handle = dlopen(exePath, RTLD_NOW | RTLD_GLOBAL)
         if handle == nil {
-            let reason = dlerror().map { String(cString: /usr/bin/sh) } ?? "nieznany błąd dlopen"
+            let errPtr = dlerror()
+            let reason = errPtr != nil ? String(cString: errPtr!) : "nieznany błąd dlopen"
             return "Błąd ładowania .app: \(reason). Użyj JIT w Aktywatorze JIT, aby uruchomić aplikację bez błędu podpisu."
         }
         if let sym = dlsym(handle, "main") {
