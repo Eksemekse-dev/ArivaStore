@@ -13,7 +13,7 @@ final class Model: ObservableObject {
     @AppStorage("sources") private var sourceList = ""
     @AppStorage("increasedMemoryLimit") var increasedMemoryLimit = true
     @AppStorage("autoJITDefault") var autoJITDefault = true
-    @AppStorage("defaultJITScript") var defaultJITScript = "universal.js"
+    @AppStorage("defaultJITScript") var defaultJITScript = "auto"
 
     @Published var catalogs: [URL: Source] = [:]
     @Published var installed: [InstalledApp] = []
@@ -41,11 +41,21 @@ final class Model: ObservableObject {
             installed = apps
         }
         reloadScripts()
+        replaceMissingScripts()
         recoverSelfUpdate()
     }
 
     func reloadScripts() {
-        jitScripts = JITEngine.loadScripts()
+        jitScripts = JITScripts.load()
+    }
+
+    /// Po aktualizacji zapisane ustawienia mogą wskazywać skrypty, których już nie ma.
+    private func replaceMissingScripts() {
+        let names = Set(jitScripts.map(\.name))
+        if !names.contains(defaultJITScript) { defaultJITScript = JITScripts.automatic.name }
+        for idx in installed.indices where !names.contains(installed[idx].jitScriptName) {
+            installed[idx].jitScriptName = JITScripts.automatic.name
+        }
     }
 
     private func run(_ title: String, _ work: @escaping () async throws -> Void) {
@@ -180,7 +190,8 @@ final class Model: ObservableObject {
             self.targetChoice = PendingTargetChoice(
                 ipa: ipa,
                 title: app.name,
-                bundleID: app.bundleIdentifier
+                bundleID: app.bundleIdentifier,
+                sourceURL: url
             )
         }
     }
@@ -258,6 +269,65 @@ final class Model: ObservableObject {
             self.message = signed
                 ? "Zainstalowano i podpisano \(record.name) w ArivaStore."
                 : "Zainstalowano \(record.name) w ArivaStore. Zaloguj się w Ustawieniach, aby podpisać plik .app certyfikatem przy starcie."
+        }
+    }
+
+    func installInLiveContainer(_ choice: PendingTargetChoice, autoJIT: Bool) {
+        targetChoice = nil
+        run("Przekazywanie \(choice.title) do LiveContainer…") {
+            var keep = false
+            defer { if !keep { Paths.remove(ipa: choice.ipa) } }
+
+            // Rozpakowujemy tymczasowo tylko po to, by odczytać bundle ID.
+            let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: temp) }
+            let info = try await Core.unpackIPA([
+                "ipa_path": Paths.ipas.appendingPathComponent(choice.ipa).path,
+                "dest_dir": temp.path,
+            ])
+            guard let bundleID = info.bundle_id ?? choice.bundleID else {
+                throw CoreError(message: "Nie można odczytać bundle ID z pliku IPA.")
+            }
+
+            if let source = choice.sourceURL, let url = LiveContainer.installURL(source: source) {
+                guard await UIApplication.shared.open(url, options: [:]) else {
+                    throw CoreError(message: LiveContainer.notInstalled)
+                }
+            }
+
+            try self.save(InstalledApp(
+                bundleID: bundleID,
+                name: info.name ?? choice.title,
+                version: info.version,
+                ipa: choice.ipa,
+                target: .liveContainer,
+                autoJITOnLaunch: autoJIT,
+                jitScriptName: JITScripts.automatic.name,
+                sourceURL: choice.sourceURL))
+            keep = true
+            if choice.sourceURL == nil {
+                self.message = "Dodano. W Moje aplikacje użyj „Udostępnij IPA” i wybierz LiveContainer, aby dokończyć instalację."
+            }
+        }
+    }
+
+    func reinstallInLiveContainer(_ app: InstalledApp) {
+        guard let source = app.sourceURL, let url = LiveContainer.installURL(source: source) else { return }
+        run("Otwieranie LiveContainer…") {
+            guard await UIApplication.shared.open(url, options: [:]) else {
+                throw CoreError(message: LiveContainer.notInstalled)
+            }
+        }
+    }
+
+    func launchInLiveContainer(_ app: InstalledApp) {
+        run("Otwieranie LiveContainer…") { try await self.openInLiveContainer(app, jit: app.autoJITOnLaunch) }
+    }
+
+    private func openInLiveContainer(_ app: InstalledApp, jit: Bool) async throws {
+        guard let url = LiveContainer.launchURL(bundleID: app.bundleID, jit: jit),
+              await UIApplication.shared.open(url, options: [:]) else {
+            throw CoreError(message: LiveContainer.notInstalled)
         }
     }
 
@@ -406,7 +476,7 @@ final class Model: ObservableObject {
 
     func launchInAriva(_ app: InstalledApp) {
         run("Przygotowanie uruchomienia \(app.name)…") {
-            try await self.signAndColdBootNatively(app)
+            try await self.signAndColdBoot(app, jit: app.autoJITOnLaunch, scriptName: app.jitScriptName)
         }
     }
 
@@ -496,24 +566,45 @@ final class Model: ObservableObject {
         comps.host = "start"
         comps.queryItems = [
             URLQueryItem(name: "app", value: app.name),
-            URLQueryItem(name: "jit", value: app.autoJITOnLaunch ? "1" : "0"),
-            URLQueryItem(name: "script", value: app.jitScriptIdOrDefault),
+            URLQueryItem(name: "jit", value: "0"),
         ]
         return comps.url ?? URL(string: "arivastore://start")!
     }
 
-    private func signAndColdBootNatively(_ app: InstalledApp) async throws {
+    private func signAndColdBoot(_ app: InstalledApp, jit: Bool, scriptName: String) async throws {
         try await signGuestAppIfNeeded(app)
         busy = "Uruchamianie \(app.name)…"
 
-        // Zapisujemy wybraną aplikację przed wywołaniem natywnego launchera iOS (`LSApplicationWorkspace`),
-        // który zamyka obecny proces i startuje ArivaStore na świeżo prosto do docelowego .app.
-        PendingColdBoot.save(
-            appName: app.name,
-            jit: app.autoJITOnLaunch,
-            scriptName: app.jitScriptIdOrDefault,
-            ttlSeconds: 45
-        )
+        if jit {
+            try await coldBootThroughStikDebug(app, scriptName: scriptName)
+        } else {
+            try await coldBootNatively(app)
+        }
+    }
+
+    /// StikDebug uruchamia ArivaStore na nowo pod debuggerem, a `main.swift` startuje wybraną .app.
+    /// JIT dotyczy procesu, więc włączony przed restartem przepadłby.
+    private func coldBootThroughStikDebug(_ app: InstalledApp, scriptName: String) async throws {
+        guard ArivaJITStatus.hasGetTaskAllow() else {
+            throw CoreError(message: "ArivaStore nie ma uprawnienia get-task-allow. Zainstaluj ją ponownie, podpisując certyfikatem deweloperskim (Apple ID).")
+        }
+        guard let ownID = Bundle.main.bundleIdentifier else {
+            throw CoreError(message: "Nie można odczytać bundle ID ArivaStore.")
+        }
+        let url = try StikDebug.enableJITURL(bundleID: ownID, script: JITScripts.named(scriptName))
+
+        // Dłuższy czas ważności: StikDebug prosi o potwierdzenie i zestawia tunel.
+        PendingColdBoot.save(appName: app.bundleID, jit: true, scriptName: scriptName, ttlSeconds: 180)
+        guard await UIApplication.shared.open(url, options: [:]) else {
+            PendingColdBoot.clear()
+            throw CoreError(message: StikDebug.notInstalled)
+        }
+        // Kończymy proces, żeby StikDebug uruchomił nowy, zamiast wrócić do tego.
+        kill(getpid(), SIGKILL)
+    }
+
+    private func coldBootNatively(_ app: InstalledApp) async throws {
+        PendingColdBoot.save(appName: app.bundleID, jit: false, scriptName: app.jitScriptName, ttlSeconds: 45)
         let launchURL = buildColdBootSchemeURL(for: app)
 
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -527,69 +618,64 @@ final class Model: ObservableObject {
         }
     }
 
-    func importJITScript(from url: URL) {
+    /// Zwraca nazwę dodanego skryptu.
+    @discardableResult
+    func importJITScript(from url: URL) -> String? {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let fileName = url.lastPathComponent
         guard url.pathExtension.lowercased() == "js" else {
             message = "\(fileName) nie jest plikiem .js"
-            return
+            return nil
+        }
+        guard !["universal.js", "legacy.js"].contains(fileName) else {
+            message = "Nazwa \(fileName) jest zajęta przez skrypt StikDebug. Zmień nazwę pliku."
+            return nil
         }
         do {
             let data = try Data(contentsOf: url)
+            guard !JITScripts.isOldArivaScript(String(decoding: data, as: UTF8.self)) else {
+                message = "To skrypt dla starego silnika Ariva. Potrzebny jest skrypt w formacie StikDebug."
+                return nil
+            }
             try data.write(to: Paths.scripts.appendingPathComponent(fileName), options: .atomic)
             reloadScripts()
             message = "Dodano skrypt \(fileName)."
+            return fileName
         } catch {
             message = error.localizedDescription
+            return nil
         }
     }
 
-    func activateJIT(for app: InstalledApp, scriptName: String, onLaunch: Bool = false) async {
-        guard !jitRunning else { return }
+    func activateJIT(for app: InstalledApp, scriptName: String) async {
+        guard !jitRunning, busy == nil else { return }
         jitRunning = true
-        jitLogs = ["Przygotowanie \(scriptName) dla \(app.name)..."]
+        jitLogs = []
         defer { jitRunning = false }
 
-        let script = jitScripts.first(where: { $0.name == scriptName }) ?? jitScripts.first
-        guard let script else {
-            jitLogs.append("Błąd: brak dostępnego skryptu .js.")
-            return
-        }
-
         do {
-            try await JITEngine.run(
-                script: script,
-                app: app,
-                deviceRequest: optionalDeviceRequest(),
-                onLaunch: onLaunch
-            ) { line in
-                Task { @MainActor in
-                    self.jitLogs.append(line)
+            switch app.target {
+            case .iphone:
+                let url = try StikDebug.enableJITURL(bundleID: app.bundleID, script: JITScripts.named(scriptName))
+                jitLogs.append("Otwieram StikDebug dla \(app.name) (\(app.bundleID))…")
+                guard await UIApplication.shared.open(url, options: [:]) else {
+                    throw CoreError(message: StikDebug.notInstalled)
                 }
-            }
-            jitLogs.append("JIT aktywny dla \(app.name) (\(script.name)).")
-            if !onLaunch {
-                if app.target == .iphone {
-                    let opened = await openInstalledApp(bundleID: app.bundleID, urlScheme: app.urlScheme)
-                    if !opened {
-                        message = "Aktywowano JIT dla \(app.name). Otwórz aplikację z ekranu początkowego."
-                    }
-                } else {
-                    launchInAriva(app)
-                }
+                jitLogs.append("Żądanie wysłane. Wynik pokaże StikDebug.")
+            case .ariva:
+                jitLogs.append("Podpisuję \(app.name) i przekazuję ArivaStore do StikDebug…")
+                busy = "Przygotowanie uruchomienia \(app.name)…"
+                defer { busy = nil }
+                try await signAndColdBoot(app, jit: true, scriptName: scriptName)
+            case .liveContainer:
+                jitLogs.append("Otwieram \(app.name) w LiveContainer z JIT…")
+                try await openInLiveContainer(app, jit: true)
+                jitLogs.append("Żądanie wysłane. JIT włącza LiveContainer przez ustawiony w nim JIT Enabler.")
             }
         } catch {
             jitLogs.append("Błąd: \(error.localizedDescription)")
-            if !onLaunch {
-                message = error.localizedDescription
-            }
+            message = error.localizedDescription
         }
-    }
-}
-
-private extension InstalledApp {
-    var jitScriptIdOrDefault: String {
-        jitScriptName.isEmpty ? "universal.js" : jitScriptName
     }
 }

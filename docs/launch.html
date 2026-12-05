@@ -75,7 +75,7 @@
         var params = new URLSearchParams(window.location.search);
         var app = params.get("app") || params.get("start") || "";
         var jit = params.get("jit") || "1";
-        var script = params.get("script") || "universal.js";
+        var script = params.get("script") || "auto";
         var webPreview = params.get("web") === "1";
 
         if (!app) {

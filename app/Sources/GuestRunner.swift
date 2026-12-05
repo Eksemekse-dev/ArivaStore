@@ -10,7 +10,7 @@ import UIKit
 enum PendingColdBoot {
     private static let key = "ArivaPendingColdBoot"
 
-    static func save(appName: String, jit: Bool, scriptName: String, ttlSeconds: TimeInterval = 45) {
+    static func save(appName: String, jit: Bool, scriptName: String, ttlSeconds: TimeInterval) {
         let payload: [String: Any] = [
             "appName": appName,
             "jit": jit,
@@ -18,6 +18,11 @@ enum PendingColdBoot {
             "expiresAt": Date().timeIntervalSince1970 + ttlSeconds
         ]
         UserDefaults.standard.set(payload, forKey: key)
+        UserDefaults.standard.synchronize()
+    }
+
+    static func clear() {
+        UserDefaults.standard.removeObject(forKey: key)
         UserDefaults.standard.synchronize()
     }
 
@@ -181,33 +186,9 @@ enum GuestBinaryLoader {
             return "Nie znaleziono aplikacji \(request.appName) w Ariva."
         }
 
-        let shouldJIT = request.jit ?? app.autoJITOnLaunch
-        let scriptName = request.scriptName ?? app.jitScriptName
-        if shouldJIT {
-            let scripts = JITEngine.loadScripts()
-            if let script = scripts.first(where: { $0.name == scriptName }) ?? scripts.first {
-                var devReq: [String: Any] = [
-                    "device_ip": UserDefaults.standard.string(forKey: "deviceIP") ?? "10.7.0.1",
-                    "rp_port": UserDefaults.standard.integer(forKey: "rpPort") == 0
-                        ? 49152
-                        : UserDefaults.standard.integer(forKey: "rpPort"),
-                    "fallback_ips": wifiAddresses(),
-                ]
-                if FileManager.default.fileExists(atPath: Paths.pairing.path) {
-                    devReq["pairing_path"] = Paths.pairing.path
-                }
-                let sem = DispatchSemaphore(value: 0)
-                DispatchQueue.global(qos: .userInitiated).async {
-                    try? JITEngine.runSync(
-                        script: script,
-                        app: app,
-                        deviceRequest: devReq,
-                        onLaunch: true
-                    ) { _ in }
-                    sem.signal()
-                }
-                _ = sem.wait(timeout: .now() + 8)
-            }
+        // Przy JIT ten proces powinien być już uruchomiony przez StikDebug pod debuggerem.
+        if request.jit ?? app.autoJITOnLaunch, !JITStatus.waitUntilEnabled(timeout: 5) {
+            return "JIT nie został włączony dla tego uruchomienia. Użyj przycisku Uruchom w Moje aplikacje i potwierdź prośbę w StikDebug (sprawdź LocalDevVPN i plik parowania w StikDebug)."
         }
 
         guard let appURL = resolveAppURL(for: app),
@@ -253,7 +234,7 @@ enum GuestBinaryLoader {
         if handle == nil {
             let errPtr = dlerror()
             let reason = errPtr != nil ? String(cString: errPtr!) : "nieznany błąd dlopen"
-            return "Błąd ładowania .app: \(reason). Użyj JIT w Aktywatorze JIT, aby uruchomić aplikację bez błędu podpisu."
+            return "Błąd ładowania .app: \(reason). Zaloguj się na to samo Apple ID, którym podpisano ArivaStore, i spróbuj ponownie."
         }
         if let sym = dlsym(handle, "main") {
             let entry = unsafeBitCast(sym, to: EntryPointFn.self)

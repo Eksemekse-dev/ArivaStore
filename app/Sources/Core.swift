@@ -128,14 +128,6 @@ enum Core {
         let password: String?
     }
 
-    struct JITActivationResult: Decodable {
-        let bundle_id: String?
-        let mode: String?
-        let transport: String?
-        let service: String?
-        let cs_debugged: Bool?
-    }
-
     private static func decode<T: Decodable>(_ pointer: UnsafeMutablePointer<CChar>?) throws -> T {
         guard let pointer else { throw CoreError(message: "Brak odpowiedzi rdzenia") }
         defer { ariva_free(pointer) }
@@ -190,16 +182,6 @@ enum Core {
     static func unpackIPA(_ request: [String: Any]) async throws -> UnpackedApp {
         let body = try json(request)
         return try await background { try decode(ariva_unpack_ipa(body)) }
-    }
-
-    static func activateJIT(_ request: [String: Any]) async throws -> JITActivationResult {
-        let body = try json(request)
-        return try await background { try decode(ariva_activate_jit(body)) }
-    }
-
-    static func activateJITSync(_ request: [String: Any]) throws -> JITActivationResult {
-        let body = try json(request)
-        return try decode(ariva_activate_jit(body))
     }
 
     static func install(_ request: [String: Any],

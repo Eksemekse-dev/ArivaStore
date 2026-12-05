@@ -16,14 +16,20 @@ NS_ASSUME_NONNULL_BEGIN
 
 @end
 
+@interface ArivaJITStatus : NSObject
+
+/// Czy proces ma flagę CS_DEBUGGED (warunek działania JIT).
++ (BOOL)isDebugged;
+
+/// Czy podpis pozwala podpiąć debugger.
++ (BOOL)hasGetTaskAllow;
+
+@end
+
 @interface ArivaNativeLauncher : NSObject
 
 + (void)relaunchArivaWithURL:(NSURL *)url
                   completion:(void (^)(BOOL success, NSString * _Nullable errorMessage))completion;
-
-+ (void)openAppWithBundleIdentifier:(NSString *)bundleID
-                                url:(nullable NSURL *)url
-                         completion:(void (^)(BOOL success))completion;
 
 @end
 

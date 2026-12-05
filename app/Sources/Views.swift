@@ -123,25 +123,28 @@ struct TargetChoiceView: View {
                 Section {
                     Picker("Miejsce instalacji", selection: $target) {
                         Text("W samym Ariva").tag(InstallTarget.ariva)
-                        Text("Na iPhonie normalnie").tag(InstallTarget.iphone)
+                        Text("Na iPhonie").tag(InstallTarget.iphone)
+                        Text("LiveContainer").tag(InstallTarget.liveContainer)
                     }
                     .pickerStyle(.segmented)
                 } header: {
                     Text(choice.title)
                 } footer: {
-                    Text(target == .ariva
-                         ? "Aplikacja zostanie rozpakowana wewnątrz ArivaStore. Nie zużywa limitu aplikacji Apple ID i można ją uruchamiać z automatycznym JIT."
-                         : "Klasyczna instalacja na ekran główny iPhone'a przy użyciu certyfikatu Apple ID oraz LocalDevVPN.")
+                    Text(footer)
                 }
 
                 if target == .ariva {
-                    Section("Debugger i JIT przy uruchomieniu") {
-                        Toggle("Automatyczny JIT przez debugger Ariva", isOn: $autoJIT)
+                    Section("JIT przy uruchomieniu (StikDebug)") {
+                        Toggle("Włączaj JIT przez StikDebug", isOn: $autoJIT)
                         Picker("Skrypt .js", selection: $selectedScript) {
                             ForEach(model.jitScripts) { script in
                                 Text(script.name).tag(script.name)
                             }
                         }
+                    }
+                } else if target == .liveContainer {
+                    Section("JIT w LiveContainer") {
+                        Toggle("Uruchamiaj z JIT", isOn: $autoJIT)
                     }
                 }
             }
@@ -152,17 +155,31 @@ struct TargetChoiceView: View {
                     Button("Anuluj") { model.cancelTargetChoice(choice) }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(target == .ariva ? "Zainstaluj w Ariva" : "Dalej") {
-                        if target == .ariva {
+                    Button(target == .iphone ? "Dalej" : "Zainstaluj") {
+                        switch target {
+                        case .ariva:
                             model.installInAriva(choice, autoJIT: autoJIT, scriptName: selectedScript)
-                        } else {
+                        case .iphone:
                             model.chooseIphoneInstall(choice)
+                        case .liveContainer:
+                            model.installInLiveContainer(choice, autoJIT: autoJIT)
                         }
                     }
                 }
             }
         }
         .interactiveDismissDisabled()
+    }
+
+    private var footer: String {
+        switch target {
+        case .ariva:
+            return "Aplikacja zostanie rozpakowana wewnątrz ArivaStore. Nie zużywa limitu aplikacji Apple ID."
+        case .iphone:
+            return "Klasyczna instalacja na ekran główny iPhone'a przy użyciu certyfikatu Apple ID oraz LocalDevVPN."
+        case .liveContainer:
+            return "Instalacja i uruchamianie w osobno zainstalowanej aplikacji LiveContainer."
+        }
     }
 }
 
@@ -175,6 +192,7 @@ struct InstalledView: View {
         switch filter {
         case 1: return model.installed.filter { $0.target == .ariva }
         case 2: return model.installed.filter { $0.target == .iphone }
+        case 3: return model.installed.filter { $0.target == .liveContainer }
         default: return model.installed
         }
     }
@@ -186,6 +204,7 @@ struct InstalledView: View {
                     Text("Wszystkie").tag(0)
                     Text("W Ariva").tag(1)
                     Text("Na iPhonie").tag(2)
+                    Text("LC").tag(3)
                 }
                 .pickerStyle(.segmented)
 
@@ -199,7 +218,7 @@ struct InstalledView: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(app.name).font(.headline)
-                                Text(app.target == .ariva ? "Kontener Ariva" : "iPhone (Sideload)")
+                                Text(app.target.title)
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                 if app.target == .iphone, let expires = app.expires {
@@ -209,10 +228,16 @@ struct InstalledView: View {
                                 }
                             }
                             Spacer()
-                            if app.target == .ariva {
+                            switch app.target {
+                            case .ariva:
                                 Button("Uruchom") { model.launchInAriva(app) }
                                     .buttonStyle(.borderedProminent)
-                            } else {
+                                    .disabled(model.busy != nil)
+                            case .liveContainer:
+                                Button("Uruchom") { model.launchInLiveContainer(app) }
+                                    .buttonStyle(.borderedProminent)
+                                    .disabled(model.busy != nil)
+                            case .iphone:
                                 Button("Odśwież") { model.refresh(app) }
                                     .buttonStyle(.bordered)
                                     .disabled(model.busy != nil)
@@ -220,7 +245,7 @@ struct InstalledView: View {
                         }
 
                         if app.target == .ariva {
-                            Toggle("Auto-JIT debuggerem przy starcie", isOn: Binding(
+                            Toggle("JIT przez StikDebug przy starcie", isOn: Binding(
                                 get: { app.autoJITOnLaunch },
                                 set: { model.setAutoJIT(for: app, enabled: $0) }
                             ))
@@ -232,6 +257,24 @@ struct InstalledView: View {
                             )) {
                                 ForEach(model.jitScripts) { script in
                                     Text(script.name).tag(script.name)
+                                }
+                            }
+                            .font(.caption)
+                        } else if app.target == .liveContainer {
+                            Toggle("Uruchamiaj z JIT", isOn: Binding(
+                                get: { app.autoJITOnLaunch },
+                                set: { model.setAutoJIT(for: app, enabled: $0) }
+                            ))
+                            .font(.caption)
+
+                            // Dwa przyciski w jednym wierszu listy muszą mieć własny styl.
+                            HStack {
+                                ShareLink("Udostępnij IPA", item: Paths.ipas.appendingPathComponent(app.ipa))
+                                    .buttonStyle(.borderless)
+                                if app.sourceURL != nil {
+                                    Spacer()
+                                    Button("Zainstaluj ponownie") { model.reinstallInLiveContainer(app) }
+                                        .buttonStyle(.borderless)
                                 }
                             }
                             .font(.caption)
@@ -261,7 +304,7 @@ struct InstalledView: View {
 struct JITActivatorView: View {
     @EnvironmentObject var model: Model
     @State private var selectedAppID: String = ""
-    @State private var selectedScriptName: String = "universal.js"
+    @State private var selectedScriptName: String = "auto"
     @State private var importingScript = false
 
     private var selectedApp: InstalledApp? {
@@ -282,7 +325,7 @@ struct JITActivatorView: View {
                     } else {
                         Picker("Aplikacja", selection: $selectedAppID) {
                             ForEach(model.installed) { app in
-                                Text("\(app.name) (\(app.target == .ariva ? "Ariva" : "iPhone"))")
+                                Text("\(app.name) (\(app.target.title))")
                                     .tag(app.id)
                             }
                         }
@@ -296,35 +339,46 @@ struct JITActivatorView: View {
                     Text("Aplikacja docelowa")
                 }
 
-                Section {
-                    Picker("Skrypt .js", selection: $selectedScriptName) {
-                        ForEach(model.jitScripts) { script in
-                            Text(script.isBundled ? "\(script.name) (wbudowany)" : script.name)
-                                .tag(script.name)
-                        }
-                    }
-                    if let script = selectedScript {
-                        Text(script.description)
+                if selectedApp?.target == .liveContainer {
+                    Section("Silnik: LiveContainer") {
+                        Text("W ustawieniach LiveContainer wybierz JIT Enabler: StikDebug. Skrypt JIT ustawia się tam osobno dla każdej aplikacji.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        DisclosureGroup("Podgląd kodu .js") {
-                            ScrollView(.horizontal) {
-                                Text(script.code)
-                                    .font(.caption2.monospaced())
-                                    .padding(.vertical, 4)
+                    }
+                } else {
+                    Section {
+                        Picker("Skrypt .js", selection: $selectedScriptName) {
+                            ForEach(model.jitScripts) { script in
+                                Text(script.name).tag(script.name)
                             }
                         }
+                        if let script = selectedScript {
+                            Text(script.description)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            if !script.isBundled {
+                                DisclosureGroup("Podgląd kodu .js") {
+                                    ScrollView(.horizontal) {
+                                        Text(script.code)
+                                            .font(.caption2.monospaced())
+                                            .padding(.vertical, 4)
+                                    }
+                                }
+                            }
+                        }
+                        Button("Importuj własny plik .js") { importingScript = true }
+                    } header: {
+                        Text("Silnik: StikDebug")
+                    } footer: {
+                        Text("Wymaga aplikacji StikDebug z zaimportowanym plikiem parowania i włączonego LocalDevVPN. Skrypt jest używany tylko na urządzeniach z TXM (iOS 26+).")
                     }
-                    Button("Importuj własny plik .js") { importingScript = true }
-                } header: {
-                    Text("Skrypt JIT (.js)")
                 }
 
                 Section {
                     Button {
                         guard let app = selectedApp else { return }
                         Task {
-                            await model.activateJIT(for: app, scriptName: selectedScriptName, onLaunch: false)
+                            await model.activateJIT(for: app, scriptName: selectedScriptName)
                         }
                     } label: {
                         HStack {
@@ -332,12 +386,12 @@ struct JITActivatorView: View {
                             Text(model.jitRunning ? "Aktywacja w toku…" : "Aktywuj JIT")
                         }
                     }
-                    .disabled(selectedApp == nil || model.jitRunning)
+                    .disabled(selectedApp == nil || model.jitRunning || model.busy != nil)
                 }
 
-                Section("Konsola debuggera") {
+                Section("Dziennik") {
                     if model.jitLogs.isEmpty {
-                        Text("Wybierz aplikację i uruchom skrypt universal.js lub własny .js.")
+                        Text("Wybierz aplikację i naciśnij Aktywuj JIT.")
                             .font(.caption.monospaced())
                             .foregroundStyle(.secondary)
                     } else {
@@ -352,8 +406,9 @@ struct JITActivatorView: View {
             .fileImporter(isPresented: $importingScript,
                           allowedContentTypes: [UTType(filenameExtension: "js") ?? .text]) { result in
                 if case .success(let url) = result {
-                    model.importJITScript(from: url)
-                    selectedScriptName = url.lastPathComponent
+                    if let name = model.importJITScript(from: url) {
+                        selectedScriptName = name
+                    }
                 }
             }
         }
@@ -369,16 +424,16 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
-                    Toggle("Automatyczny JIT przy starcie w Ariva", isOn: model.$autoJITDefault)
+                    Toggle("JIT przez StikDebug dla nowych aplikacji", isOn: model.$autoJITDefault)
                     Picker("Domyślny skrypt .js", selection: model.$defaultJITScript) {
                         ForEach(model.jitScripts) { script in
                             Text(script.name).tag(script.name)
                         }
                     }
                 } header: {
-                    Text("Debugger Ariva i Auto-JIT")
+                    Text("JIT (StikDebug)")
                 } footer: {
-                    Text("Gdy włączone, aplikacje uruchamiane wewnątrz Ariva otrzymują JIT automatycznie i startują przez natywny launcher iOS bez GUI Arivy.")
+                    Text("Gdy włączone, nowe aplikacje w Ariva są uruchamiane przez StikDebug, który włącza JIT.")
                 }
 
                 Section {

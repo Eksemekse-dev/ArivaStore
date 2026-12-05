@@ -10,11 +10,7 @@ targets:
     platform: iOS
     sources:
       - app/Sources
-      - path: app/Resources
-        excludes:
-          - Scripts/**
-      - path: app/Resources/Scripts
-        buildPhase: resources
+      - app/Resources
     info:
       path: app/Info.plist
       properties:
@@ -23,7 +19,7 @@ targets:
         CFBundleVersion: "2"
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
-        NSLocalNetworkUsageDescription: ArivaStore łączy się z tym urządzeniem przez LocalDevVPN, aby instalować aplikacje i aktywować JIT.
+        NSLocalNetworkUsageDescription: ArivaStore łączy się z tym urządzeniem przez LocalDevVPN, aby instalować aplikacje.
         CFBundleURLTypes:
           - CFBundleURLName: dev.eksemekse.arivastore
             CFBundleURLSchemes:
@@ -43,6 +39,5 @@ targets:
       - sdk: Security.framework
       - sdk: SystemConfiguration.framework
       - sdk: CoreFoundation.framework
-      - sdk: JavaScriptCore.framework
       - sdk: libiconv.tbd
       - sdk: libresolv.tbd

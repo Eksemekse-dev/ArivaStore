@@ -571,60 +571,34 @@ static NSError *signSingleFileAtomic(NSURL *fileURL, NSDictionary *parameters) {
     }
 }
 
-+ (void)openAppWithBundleIdentifier:(NSString *)bundleID
-                                url:(nullable NSURL *)url
-                         completion:(void (^)(BOOL success))completion {
-    Class workspaceCls = NSClassFromString(@"LSApplicationWorkspace");
-    Class openConfigCls = NSClassFromString(@"_LSOpenConfiguration");
-    SEL defaultSel = NSSelectorFromString(@"defaultWorkspace");
-    SEL openCfgSel = NSSelectorFromString(@"openApplicationWithBundleIdentifier:configuration:completionHandler:");
-    SEL legacyOpenSel = NSSelectorFromString(@"openApplicationWithBundleID:");
+@end
 
-    if (workspaceCls && [workspaceCls respondsToSelector:defaultSel]) {
-        id (*getWorkspace)(Class, SEL) = (id (*)(Class, SEL))objc_msgSend;
-        id workspace = getWorkspace(workspaceCls, defaultSel);
-        if (workspace && [workspace respondsToSelector:openCfgSel]) {
-            id config = openConfigCls ? [[openConfigCls alloc] init] : nil;
-            if (config && url) {
-                void *fbsSym = dlsym(RTLD_DEFAULT, "FBSOpenApplicationOptionKeyPayloadURL");
-                NSString *payloadKey = fbsSym ? *((__unsafe_unretained NSString **)fbsSym) : @"__PayloadURL";
-                @try {
-                    [config setValue:@{ payloadKey: url } forKey:@"frontBoardOptions"];
-                } @catch (__unused NSException *ex) {}
-            }
-            void (*openFn)(id, SEL, NSString *, id, void (^)(BOOL, NSError *)) =
-                (void (*)(id, SEL, NSString *, id, void (^)(BOOL, NSError *)))[workspace methodForSelector:openCfgSel];
-            openFn(workspace, openCfgSel, bundleID, config, ^(BOOL success, NSError * _Nullable err) {
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    if (success) {
-                        completion(YES);
-                    } else if (url) {
-                        [UIApplication.sharedApplication openURL:url options:@{} completionHandler:completion];
-                    } else {
-                        completion(NO);
-                    }
-                });
-            });
-            return;
-        }
-        if (workspace && [workspace respondsToSelector:legacyOpenSel]) {
-            BOOL (*legacyFn)(id, SEL, NSString *) = (BOOL (*)(id, SEL, NSString *))[workspace methodForSelector:legacyOpenSel];
-            if (legacyFn(workspace, legacyOpenSel, bundleID)) {
-                dispatch_async(dispatch_get_main_queue(), ^{ completion(YES); });
-                return;
-            }
-        }
-    }
+extern int csops(pid_t pid, unsigned int ops, void *useraddr, size_t usersize);
 
-    if (url) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [UIApplication.sharedApplication openURL:url options:@{} completionHandler:completion];
-        });
-    } else {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            completion(NO);
-        });
+@implementation ArivaJITStatus
+
++ (BOOL)isDebugged {
+    uint32_t flags = 0;
+    // 0 = CS_OPS_STATUS, 0x10000000 = CS_DEBUGGED
+    if (csops(getpid(), 0, &flags, sizeof(flags)) != 0) {
+        return NO;
     }
+    return (flags & 0x10000000) != 0;
+}
+
++ (BOOL)hasGetTaskAllow {
+    void *sec = dlopen("/System/Library/Frameworks/Security.framework/Security", RTLD_NOW);
+    ArivaSecTaskCreateFromSelfFn taskFromSelf = (ArivaSecTaskCreateFromSelfFn)dlsym(sec, "SecTaskCreateFromSelf");
+    ArivaSecTaskCopyValueForEntitlementFn copyEntitlement = (ArivaSecTaskCopyValueForEntitlementFn)dlsym(sec, "SecTaskCopyValueForEntitlement");
+    void *task = (taskFromSelf && copyEntitlement) ? taskFromSelf(NULL) : NULL;
+    if (!task) {
+        return YES; // nie da się sprawdzić, o wyniku zdecyduje StikDebug
+    }
+    CFTypeRef value = copyEntitlement(task, CFSTR("get-task-allow"), NULL);
+    BOOL allowed = value == kCFBooleanTrue;
+    if (value) CFRelease(value);
+    CFRelease(task);
+    return allowed;
 }
 
 @end

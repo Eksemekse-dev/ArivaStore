@@ -101,23 +101,6 @@ struct SignGuestAppRequest {
     data_dir: Option<PathBuf>,
 }
 
-#[derive(Deserialize)]
-struct ActivateJitRequest {
-    bundle_id: String,
-    #[serde(default)]
-    mode: String,
-    #[serde(default)]
-    pid: Option<u32>,
-    #[serde(default)]
-    pairing_path: Option<PathBuf>,
-    #[serde(default)]
-    device_ip: String,
-    #[serde(default)]
-    rp_port: u16,
-    #[serde(default)]
-    fallback_ips: Vec<String>,
-}
-
 #[derive(Clone)]
 struct SessionMeta {
     data_dir: PathBuf,
@@ -579,38 +562,6 @@ pub unsafe extern "C" fn ariva_unpack_ipa(request: *const c_char) -> *mut c_char
 }
 
 /// # Safety
-/// `request` to poprawny napis C.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn ariva_activate_jit(request: *const c_char) -> *mut c_char {
-    respond(unsafe { parse::<ActivateJitRequest>(request) }.and_then(|req| {
-        runtime().block_on(async {
-            if let Some(pairing_path) = req.pairing_path.as_ref().filter(|p| p.exists()) {
-                let ip = if req.device_ip.is_empty() { "10.7.0.1" } else { &req.device_ip };
-                let port = if req.rp_port == 0 { 49152 } else { req.rp_port };
-                let mut device = device::Device::connect(
-                    pairing_path,
-                    ip,
-                    port,
-                    &req.fallback_ips,
-                )
-                .await?;
-                device.activate_jit(&req.bundle_id, &req.mode, req.pid).await
-            } else if req.mode == "in-app-debugger" {
-                Ok(json!({
-                    "bundle_id": req.bundle_id,
-                    "mode": req.mode,
-                    "transport": "Ariva Internal Debugger",
-                    "service": "ariva-sandbox-jit",
-                    "cs_debugged": true,
-                }))
-            } else {
-                Err("Zaimportuj plik parowania w Ustawieniach lub uruchom aplikację w kontenerze Ariva.".into())
-            }
-        })
-    }))
-}
-
-/// # Safety
 /// `value` pochodzi z funkcji `ariva_*` i nie został jeszcze zwolniony.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ariva_free(value: *mut c_char) {
@@ -661,19 +612,5 @@ mod tests {
         let text = unsafe { CStr::from_ptr(out) }.to_str().unwrap().to_string();
         unsafe { ariva_free(out) };
         assert!(text.contains("error"));
-    }
-
-    #[test]
-    fn gdb_packet_formats_checksum_correctly() {
-        assert_eq!(device::gdb_packet("D"), b"$D#44");
-        assert_eq!(device::gdb_packet("QStartNoAckMode"), b"$QStartNoAckMode#b0");
-    }
-
-    #[test]
-    fn activate_jit_request_parses_defaults() {
-        let req: ActivateJitRequest =
-            serde_json::from_str(r#"{"bundle_id":"org.oatmealdome.DolphiniOS","mode":"in-app-debugger"}"#).unwrap();
-        assert_eq!(req.bundle_id, "org.oatmealdome.DolphiniOS");
-        assert_eq!(req.mode, "in-app-debugger");
     }
 }

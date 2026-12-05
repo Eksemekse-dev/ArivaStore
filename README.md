@@ -15,7 +15,9 @@ i instaluje bezpośrednio na telefonie. To osobny projekt, nie fork SideStore.
 - odświeżanie podpisu i przypomnienie dzień przed wygaśnięciem,
 - pliki parowania RPPairing (iOS 26.4+) oraz klasyczne (starsze iOS),
 - wybór certyfikatu do unieważnienia po osiągnięciu limitu (błąd 7460),
-- ręczne ustawienie serwera anisette i nagłówków klienta.
+- ręczne ustawienie serwera anisette i nagłówków klienta,
+- włączanie JIT przez [StikDebug](https://github.com/StikDebug/StikDebug),
+- instalacja i uruchamianie aplikacji w [LiveContainer](https://github.com/LiveContainer/LiveContainer).
 
 ## Zmiany logowania u Apple (jesień 2026)
 
@@ -46,6 +48,22 @@ Lokalnie na Macu: `brew install xcodegen && ./scripts/build-ipa.sh`.
 5. Zaloguj się w ArivaStore i użyj *Sprawdź połączenie*.
 
 Aby ArivaStore odświeżał sam siebie, zainstaluj w nim raz jego własny plik IPA.
+
+## JIT
+
+ArivaStore nie włącza JIT samodzielnie, bo proces nie może podpiąć debuggera do samego siebie.
+
+**StikDebug** (aplikacje na iPhonie i w Ariva): zainstaluj go, zaimportuj w nim plik parowania
+i włącz LocalDevVPN. ArivaStore otwiera `stikdebug://enable-jit?bundle-id=…`.
+Dla aplikacji w Ariva zamyka się, a StikDebug uruchamia ją na nowo pod debuggerem.
+ArivaStore musi być podpisana z uprawnieniem `get-task-allow`.
+Skrypt (`universal.js`, `legacy.js` lub własny) liczy się tylko na urządzeniach z TXM (iOS 26+),
+a sama aplikacja musi obsługiwać odpowiedni protokół JIT.
+
+**LiveContainer**: wybierz go jako miejsce instalacji. Aplikacje ze źródeł są przekazywane adresem
+pobierania, a pliki z telefonu przez „Udostępnij IPA”. W LiveContainer ustaw JIT Enabler na StikDebug.
+Uruchamianie zakłada folder `<bundle ID>.app`; kopia zainstalowana drugi raz obok pierwszej
+dostaje inną nazwę i trzeba ją uruchomić z samego LiveContainer.
 
 ## Format źródła
 

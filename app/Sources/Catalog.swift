@@ -29,6 +29,15 @@ struct StoreApp: Decodable, Identifiable {
 enum InstallTarget: String, Codable, CaseIterable {
     case ariva
     case iphone
+    case liveContainer
+
+    var title: String {
+        switch self {
+        case .ariva: return "Kontener Ariva"
+        case .iphone: return "iPhone (Sideload)"
+        case .liveContainer: return "LiveContainer"
+        }
+    }
 }
 
 /// Zmiany nakładane przy każdym podpisaniu na iPhonie, także przy odświeżaniu.
@@ -46,6 +55,8 @@ struct PendingTargetChoice: Identifiable {
     let ipa: String
     let title: String
     let bundleID: String?
+    /// Adres pobierania ze źródła; brak dla plików z telefonu.
+    var sourceURL: URL? = nil
 }
 
 /// IPA czekające na wybór opcji instalacji na iPhonie.
@@ -74,16 +85,17 @@ struct InstalledApp: Codable, Identifiable {
     var options: InstallOptions?
     var target: InstallTarget = .iphone
     var autoJITOnLaunch: Bool = false
-    var jitScriptName: String = "universal.js"
+    var jitScriptName: String = "auto"
     var containerDir: String?
     var executableName: String?
     var appPath: String?
     var urlScheme: String?
     var signedWithCert: Bool = false
+    var sourceURL: URL?
 
     enum CodingKeys: String, CodingKey {
         case bundleID, name, version, expires, ipa, options
-        case target, autoJITOnLaunch, jitScriptName, containerDir, executableName, appPath, urlScheme, signedWithCert
+        case target, autoJITOnLaunch, jitScriptName, containerDir, executableName, appPath, urlScheme, signedWithCert, sourceURL
     }
 
     init(
@@ -95,12 +107,13 @@ struct InstalledApp: Codable, Identifiable {
         options: InstallOptions? = nil,
         target: InstallTarget = .iphone,
         autoJITOnLaunch: Bool = false,
-        jitScriptName: String = "universal.js",
+        jitScriptName: String = "auto",
         containerDir: String? = nil,
         executableName: String? = nil,
         appPath: String? = nil,
         urlScheme: String? = nil,
-        signedWithCert: Bool = false
+        signedWithCert: Bool = false,
+        sourceURL: URL? = nil
     ) {
         self.bundleID = bundleID
         self.name = name
@@ -116,6 +129,7 @@ struct InstalledApp: Codable, Identifiable {
         self.appPath = appPath
         self.urlScheme = urlScheme
         self.signedWithCert = signedWithCert
+        self.sourceURL = sourceURL
     }
 
     init(from decoder: Decoder) throws {
@@ -128,12 +142,13 @@ struct InstalledApp: Codable, Identifiable {
         options = try c.decodeIfPresent(InstallOptions.self, forKey: .options)
         target = try c.decodeIfPresent(InstallTarget.self, forKey: .target) ?? .iphone
         autoJITOnLaunch = try c.decodeIfPresent(Bool.self, forKey: .autoJITOnLaunch) ?? false
-        jitScriptName = try c.decodeIfPresent(String.self, forKey: .jitScriptName) ?? "universal.js"
+        jitScriptName = try c.decodeIfPresent(String.self, forKey: .jitScriptName) ?? "auto"
         containerDir = try c.decodeIfPresent(String.self, forKey: .containerDir)
         executableName = try c.decodeIfPresent(String.self, forKey: .executableName)
         appPath = try c.decodeIfPresent(String.self, forKey: .appPath)
         urlScheme = try c.decodeIfPresent(String.self, forKey: .urlScheme)
         signedWithCert = try c.decodeIfPresent(Bool.self, forKey: .signedWithCert) ?? false
+        sourceURL = try c.decodeIfPresent(URL.self, forKey: .sourceURL)
     }
 }
 

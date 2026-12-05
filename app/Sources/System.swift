@@ -91,28 +91,3 @@ func ownCertificateSerials() -> Set<String> {
         return normalizedSerial(serial.map { String(format: "%02X", $0) }.joined())
     })
 }
-
-
-/// Otwiera docelową aplikację natywnym launcherem iOS po aktywacji JIT w klasycznym sideloadingu.
-@MainActor
-func openInstalledApp(bundleID: String, urlScheme: String?) async -> Bool {
-    let knownSchemes: [String: String] = [
-        "org.oatmealdome.DolphiniOS": "dolphinios",
-        "com.utmapp.UTM": "utm",
-        "net.kdt.pojavlaunch": "pojavlauncher",
-        "com.rileytestut.Delta": "delta",
-        "org.provenance-emu.provenance": "provenance",
-        "com.libretro.RetroArch": "retroarch",
-    ]
-    let schemeURL = [urlScheme, knownSchemes[bundleID]]
-        .compactMap { $0 }
-        .filter { !$0.isEmpty }
-        .compactMap { URL(string: "\($0)://") }
-        .first
-
-    return await withCheckedContinuation { continuation in
-        ArivaNativeLauncher.openApp(withBundleIdentifier: bundleID, url: schemeURL) { success in
-            continuation.resume(returning: success)
-        }
-    }
-}
