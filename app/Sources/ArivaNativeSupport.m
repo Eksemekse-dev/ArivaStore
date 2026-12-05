@@ -337,8 +337,8 @@ static NSError *signSingleFileAtomic(NSURL *fileURL, NSDictionary *parameters) {
     CFRelease(items);
 
     void *sec = arivaSecurityHandle();
-    CFStringRef *idKeyPtr = (CFStringRef *)dlsym(sec, "kSecCodeSignerIdentity");
-    CFStringRef *identKeyPtr = (CFStringRef *)dlsym(sec, "kSecCodeSignerIdentifier");
+    CFStringRef const *idKeyPtr = (CFStringRef const *)dlsym(sec, "kSecCodeSignerIdentity");
+    CFStringRef const *identKeyPtr = (CFStringRef const *)dlsym(sec, "kSecCodeSignerIdentifier");
     id signerIdentityKey = idKeyPtr ? (__bridge id)(*idKeyPtr) : @"signer";
     id signerIdentifierKey = identKeyPtr ? (__bridge id)(*identKeyPtr) : @"identifier";
 
@@ -518,8 +518,8 @@ static NSError *signSingleFileAtomic(NSURL *fileURL, NSDictionary *parameters) {
 
     id config = openConfigCls ? [[openConfigCls alloc] init] : nil;
     if (config && url) {
-        NSString **fbsPayloadPtr = (NSString **)dlsym(RTLD_DEFAULT, "FBSOpenApplicationOptionKeyPayloadURL");
-        NSString *payloadKey = (fbsPayloadPtr && *fbsPayloadPtr) ? *fbsPayloadPtr : @"__PayloadURL";
+        void *fbsSym = dlsym(RTLD_DEFAULT, "FBSOpenApplicationOptionKeyPayloadURL");
+        NSString *payloadKey = fbsSym ? *((__unsafe_unretained NSString **)fbsSym) : @"__PayloadURL";
         @try {
             [config setValue:@{ payloadKey: url } forKey:@"frontBoardOptions"];
         } @catch (__unused NSException *ex) {}
@@ -569,8 +569,8 @@ static NSError *signSingleFileAtomic(NSURL *fileURL, NSDictionary *parameters) {
         if (workspace && [workspace respondsToSelector:openCfgSel]) {
             id config = openConfigCls ? [[openConfigCls alloc] init] : nil;
             if (config && url) {
-                NSString **fbsPayloadPtr = (NSString **)dlsym(RTLD_DEFAULT, "FBSOpenApplicationOptionKeyPayloadURL");
-                NSString *payloadKey = (fbsPayloadPtr && *fbsPayloadPtr) ? *fbsPayloadPtr : @"__PayloadURL";
+                void *fbsSym = dlsym(RTLD_DEFAULT, "FBSOpenApplicationOptionKeyPayloadURL");
+                NSString *payloadKey = fbsSym ? *((__unsafe_unretained NSString **)fbsSym) : @"__PayloadURL";
                 @try {
                     [config setValue:@{ payloadKey: url } forKey:@"frontBoardOptions"];
                 } @catch (__unused NSException *ex) {}
