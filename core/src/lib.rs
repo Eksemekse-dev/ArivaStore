@@ -521,7 +521,18 @@ async fn sign_guest_app(req: SignGuestAppRequest) -> Result<Value, String> {
     let data_dir = req.data_dir.unwrap_or(meta.data_dir);
     let storage = FsStorage::new(data_dir);
     let team = store.get_team().await.map_err(|e| e.to_string())?;
-    let max_certs: MaxCertsBehavior<MaxCertsCallbackBox> = MaxCertsBehavior::Error;
+    let max_certs: MaxCertsBehavior<MaxCertsCallbackBox> =
+        MaxCertsBehavior::Prompt(Box::new(|certs| {
+            Box::pin(async move {
+                if let Some(serial) = choose_certificate(certs.clone()) {
+                    Ok(Some(serial))
+                } else if let Some(first) = certs.first().and_then(|c| c.serial_number.clone()) {
+                    Ok(Some(vec![first]))
+                } else {
+                    Ok(None)
+                }
+            })
+        }));
     let cert_identity = CertificateIdentity::retrieve(
         "ArivaStore",
         &meta.email,

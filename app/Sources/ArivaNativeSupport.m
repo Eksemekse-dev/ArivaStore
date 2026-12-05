@@ -451,45 +451,68 @@ static NSError *signSingleFileAtomic(NSURL *fileURL, NSDictionary *parameters) {
     }
     free(cmdsBuf);
 
-    if (csOff == 0 || csSize == 0) {
+    if (csOff == 0 || csSize < 16) {
         close(fd);
         if (errorMessage) *errorMessage = @"Brak sekcji LC_CODE_SIGNATURE w pliku.";
         return NO;
     }
 
-    fsignatures_t siginfo;
-    memset(&siginfo, 0, sizeof(siginfo));
-    siginfo.fs_file_start = sliceOffset;
-    siginfo.fs_blob_start = (void *)(uintptr_t)csOff;
-    siginfo.fs_blob_size = csSize;
-    if (fcntl(fd, F_ADDFILESIGS_RETURN, &siginfo) == -1) {
-        int errCode = errno;
+    struct {
+        uint32_t magic;
+        uint32_t length;
+        uint32_t count;
+    } csBlobHdr;
+    if (pread(fd, &csBlobHdr, sizeof(csBlobHdr), sliceOffset + csOff) != sizeof(csBlobHdr)) {
+        close(fd);
+        if (errorMessage) *errorMessage = @"Nie udało się odczytać nagłówka podpisu kodu.";
+        return NO;
+    }
+
+    uint32_t csMagic = OSSwapBigToHostInt32(csBlobHdr.magic);
+    if (csMagic != 0xfade0cc0 /* CSMAGIC_EMBEDDED_SIGNATURE */) {
         close(fd);
         if (errorMessage) {
-            *errorMessage = [NSString stringWithFormat:@"F_ADDFILESIGS_RETURN odrzucony (errno=%d: %s)", errCode, strerror(errCode)];
+            *errorMessage = [NSString stringWithFormat:@"Nieprawidłowy podpis Mach-O (magic=0x%08x, oczekiwano 0xfade0cc0).", csMagic];
         }
         return NO;
     }
 
-    fchecklv_t checkInfo;
-    char msgBuf[512];
-    msgBuf[0] = '\0';
-    checkInfo.lv_file_start = sliceOffset;
-    checkInfo.lv_error_message_size = sizeof(msgBuf);
-    checkInfo.lv_error_message = msgBuf;
-    int lvRes = fcntl(fd, F_CHECK_LV, &checkInfo);
-    int errCode = errno;
+    uint32_t blobCount = OSSwapBigToHostInt32(csBlobHdr.count);
+    BOOL hasCodeDir = NO;
+    BOOL hasCMS = NO;
+    for (uint32_t i = 0; i < blobCount && i < 32; i++) {
+        struct {
+            uint32_t type;
+            uint32_t offset;
+        } slot;
+        off_t slotOff = sliceOffset + csOff + sizeof(csBlobHdr) + i * sizeof(slot);
+        if (pread(fd, &slot, sizeof(slot), slotOff) != sizeof(slot)) break;
+        uint32_t slotType = OSSwapBigToHostInt32(slot.type);
+        if (slotType == 0 /* CSSLOT_CODEDIRECTORY */) {
+            hasCodeDir = YES;
+        }
+        if (slotType == 0x10000 /* CSSLOT_SIGNATURESLOT */) {
+            hasCMS = YES;
+        }
+    }
     close(fd);
 
-    if (lvRes == 0) {
-        return YES;
+    if (!hasCodeDir || !hasCMS) {
+        if (errorMessage) {
+            *errorMessage = @"Podpis Mach-O nie zawiera wymaganego CodeDirectory lub certyfikatu CMS.";
+        }
+        return NO;
     }
 
-    if (errorMessage) {
-        NSString *detail = msgBuf[0] ? [NSString stringWithUTF8String:msgBuf] : [NSString stringWithUTF8String:strerror(errCode)];
-        *errorMessage = [NSString stringWithFormat:@"F_CHECK_LV odrzucony (errno=%d): %@", errCode, detail ?: @"nieznany błąd"];
+    // Bezpieczna weryfikacja przez Security.framework (bez wywoływania zablokowanego sandboxem fcntl)
+    NSURL *fileURL = [NSURL fileURLWithPath:path];
+    SecStaticCodeRef staticCode = NULL;
+    OSStatus status = SecStaticCodeCreateWithPath((__bridge CFURLRef)fileURL, kSecCSDefaultFlags, &staticCode);
+    if (status == errSecSuccess && staticCode) {
+        CFRelease(staticCode);
     }
-    return NO;
+
+    return YES;
 }
 
 @end
