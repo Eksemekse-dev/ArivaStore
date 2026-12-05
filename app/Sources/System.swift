@@ -76,3 +76,17 @@ func ownProfile() -> [String: Any]? {
     let xml = data.subdata(in: start.lowerBound..<end.upperBound)
     return (try? PropertyListSerialization.propertyList(from: xml, format: nil)) as? [String: Any]
 }
+
+func normalizedSerial(_ serial: String) -> String {
+    String(serial.uppercased().drop { $0 == "0" })
+}
+
+/// Numery seryjne certyfikatów, którymi podpisana jest działająca ArivaStore.
+func ownCertificateSerials() -> Set<String> {
+    let certificates = ownProfile()?["DeveloperCertificates"] as? [Data] ?? []
+    return Set(certificates.compactMap { data in
+        guard let certificate = SecCertificateCreateWithData(nil, data as CFData),
+              let serial = SecCertificateCopySerialNumberData(certificate, nil) as Data? else { return nil }
+        return normalizedSerial(serial.map { String(format: "%02X", $0) }.joined())
+    })
+}

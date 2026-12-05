@@ -55,14 +55,48 @@ final class TwoFactorRequest: Identifiable, @unchecked Sendable {
     }
 }
 
+struct Certificate: Decodable, Identifiable {
+    var id: String { serial }
+    let serial: String
+    let name: String?
+    let machine: String?
+}
+
+/// Jak `TwoFactorRequest`: wątek Rusta czeka na wybór użytkownika.
+final class CertificateRequest: Identifiable, @unchecked Sendable {
+    let id = UUID()
+    let certificates: [Certificate]
+    private let semaphore = DispatchSemaphore(value: 0)
+    private var answered = false
+    private var serial: String?
+
+    init(certificates: [Certificate]) { self.certificates = certificates }
+
+    func answer(_ value: String?) {
+        guard !answered else { return }
+        answered = true
+        serial = value
+        semaphore.signal()
+    }
+
+    func wait() -> String? {
+        semaphore.wait()
+        return serial
+    }
+}
+
 private final class LoginContext {
     let ask: (TwoFactorRequest) -> Void
     init(ask: @escaping (TwoFactorRequest) -> Void) { self.ask = ask }
 }
 
-private final class ProgressContext {
+private final class InstallContext {
     let report: (Double) -> Void
-    init(report: @escaping (Double) -> Void) { self.report = report }
+    let choose: (CertificateRequest) -> Void
+    init(report: @escaping (Double) -> Void, choose: @escaping (CertificateRequest) -> Void) {
+        self.report = report
+        self.choose = choose
+    }
 }
 
 enum Core {
@@ -126,14 +160,24 @@ enum Core {
         return try await background { try decode(ariva_check_device(body)) }
     }
 
-    static func install(_ request: [String: Any], progress: @escaping (Double) -> Void) async throws -> Installed {
+    static func install(_ request: [String: Any],
+                        progress: @escaping (Double) -> Void,
+                        choose: @escaping (CertificateRequest) -> Void) async throws -> Installed {
         let body = try json(request)
         return try await background {
-            let context = Unmanaged.passRetained(ProgressContext(report: progress))
+            let context = Unmanaged.passRetained(InstallContext(report: progress, choose: choose))
             defer { context.release() }
             return try decode(ariva_install(body, { ctx, fraction in
                 guard let ctx else { return }
-                Unmanaged<ProgressContext>.fromOpaque(ctx).takeUnretainedValue().report(fraction)
+                Unmanaged<InstallContext>.fromOpaque(ctx).takeUnretainedValue().report(fraction)
+            }, { ctx, params in
+                guard let ctx, let params,
+                      let list = try? JSONDecoder().decode([Certificate].self, from: Data(String(cString: params).utf8))
+                else { return nil }
+                let request = CertificateRequest(certificates: list)
+                Unmanaged<InstallContext>.fromOpaque(ctx).takeUnretainedValue().choose(request)
+                // Numer seryjny to tylko znaki szesnastkowe, więc cudzysłów wystarcza.
+                return request.wait().map { strdup("\"\($0)\"") } ?? nil
             }, context.toOpaque()))
         }
     }

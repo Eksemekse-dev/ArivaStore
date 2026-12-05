@@ -45,6 +45,12 @@ struct RootView: View {
         .sheet(item: $model.twoFactor) { request in
             TwoFactorView(request: request)
         }
+        .background {
+            // Osobny widok, bo dwa arkusze na jednym potrafią się wykluczać.
+            Color.clear.sheet(item: $model.certificateChoice) { request in
+                CertificateView(request: request)
+            }
+        }
         .task { await model.reload() }
     }
 }

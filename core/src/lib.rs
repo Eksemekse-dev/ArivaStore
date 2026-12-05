@@ -8,13 +8,16 @@ mod device;
 use std::{
     ffi::{CStr, CString, c_char, c_void},
     path::{Path, PathBuf},
-    sync::OnceLock,
+    sync::{Mutex as StdMutex, OnceLock},
 };
 
 use isideload::{
     anisette::{AnisetteClientInfo, remote_v3::RemoteV3AnisetteProvider},
     auth::apple_account::{AppleAccount, TwoFactorCallbackParams, TwoFactorCallbackResponse},
-    dev::{developer_session::DeveloperSession, devices::DevicesApi},
+    dev::{
+        certificates::DevelopmentCertificate, developer_session::DeveloperSession,
+        devices::DevicesApi,
+    },
     sideload::{
         SideloaderBuilder, TeamSelection, builder::MaxCertsBehavior, sideloader::Sideloader,
     },
@@ -29,9 +32,9 @@ use tokio::{runtime::Runtime, sync::Mutex};
 
 type Store = Sideloader<MaxCertsCallbackBox, ExtensionsBehaviorCallbackBox>;
 
-/// Zwraca JSON z odpowiedzią na pytanie o kod 2FA. Bufor należy do wywołującego
+/// Pytanie do użytkownika (kod 2FA albo wybór certyfikatu); zwraca JSON. Bufor należy do wywołującego
 /// i musi być zaalokowany przez `malloc` (np. `strdup`).
-pub type TwoFactorFn = extern "C" fn(ctx: *mut c_void, params: *const c_char) -> *mut c_char;
+pub type AskFn = extern "C" fn(ctx: *mut c_void, params: *const c_char) -> *mut c_char;
 pub type ProgressFn = extern "C" fn(ctx: *mut c_void, fraction: f64);
 
 unsafe extern "C" {
@@ -60,8 +63,6 @@ struct LoginRequest {
     client_info: String,
     #[serde(default)]
     user_agent: String,
-    #[serde(default)]
-    allow_revoke: bool,
 }
 
 #[derive(Deserialize)]
@@ -98,7 +99,7 @@ fn session() -> &'static Mutex<Option<Store>> {
 fn respond(result: Result<Value, String>) -> *mut c_char {
     let value = match result {
         Ok(v) => json!({ "ok": v }),
-        Err(e) => json!({ "error": e }),
+        Err(e) => json!({ "error": readable(&e) }),
     };
     CString::new(value.to_string())
         .map(CString::into_raw)
@@ -115,30 +116,59 @@ unsafe fn parse<T: for<'a> Deserialize<'a>>(input: *const c_char) -> Result<T, S
     serde_json::from_str(text).map_err(|e| format!("błędne żądanie: {e}"))
 }
 
-fn ask_two_factor(
-    callback: TwoFactorFn,
+fn ask<T: for<'a> Deserialize<'a>>(
+    callback: AskFn,
     ctx: Ctx,
-    params: &TwoFactorCallbackParams,
-) -> TwoFactorCallbackResponse {
-    let Some(params) = serde_json::to_string(params)
-        .ok()
-        .and_then(|s| CString::new(s).ok())
-    else {
-        return TwoFactorCallbackResponse::Abort;
-    };
+    params: &impl serde::Serialize,
+) -> Option<T> {
+    let params = CString::new(serde_json::to_string(params).ok()?).ok()?;
     let reply = callback(ctx.ptr(), params.as_ptr());
     if reply.is_null() {
-        return TwoFactorCallbackResponse::Abort;
+        return None;
     }
     let parsed = unsafe { CStr::from_ptr(reply) }
         .to_str()
         .ok()
         .and_then(|s| serde_json::from_str(s).ok());
     unsafe { free(reply.cast()) };
-    parsed.unwrap_or(TwoFactorCallbackResponse::Abort)
+    parsed
 }
 
-async fn login(req: LoginRequest, callback: TwoFactorFn, ctx: Ctx) -> Result<Value, String> {
+/// Biblioteka pyta o certyfikaty przez callback zapisany przy logowaniu,
+/// a okno w aplikacji jest dostępne tylko w trakcie instalacji.
+fn certificate_prompt() -> &'static StdMutex<Option<(AskFn, Ctx)>> {
+    static PROMPT: OnceLock<StdMutex<Option<(AskFn, Ctx)>>> = OnceLock::new();
+    PROMPT.get_or_init(|| StdMutex::new(None))
+}
+
+/// Pytamy o jeden certyfikat naraz; `None` oznacza rezygnację.
+fn choose_certificate(certs: Vec<DevelopmentCertificate>) -> Option<Vec<String>> {
+    let (callback, ctx) = (*certificate_prompt().lock().ok()?)?;
+    let list: Vec<Value> = certs
+        .iter()
+        .filter_map(|c| {
+            Some(json!({
+                "serial": c.serial_number.as_ref()?,
+                "name": c.name,
+                "machine": c.machine_name,
+            }))
+        })
+        .collect();
+    ask::<String>(callback, ctx, &list).map(|serial| vec![serial])
+}
+
+/// Usuwa z raportu błędu ścieżki do plików źródłowych z maszyny budującej.
+fn readable(error: &str) -> String {
+    let lines: Vec<&str> = error
+        .lines()
+        .filter(|line| !line.contains(".rs:"))
+        .map(|line| line.trim_matches(|c: char| " ●│├╰─|".contains(c)))
+        .filter(|line| !line.is_empty())
+        .collect();
+    lines.join("\n")
+}
+
+async fn login(req: LoginRequest, callback: AskFn, ctx: Ctx) -> Result<Value, String> {
     std::fs::create_dir_all(&req.data_dir).map_err(|e| e.to_string())?;
     let storage = || Box::new(FsStorage::new(req.data_dir.clone()));
 
@@ -161,7 +191,7 @@ async fn login(req: LoginRequest, callback: TwoFactorFn, ctx: Ctx) -> Result<Val
         .login(&req.password, move |params: TwoFactorCallbackParams| async move {
             // Czekanie na użytkownika nie może blokować wątków tokio.
             Ok(tokio::task::block_in_place(|| {
-                ask_two_factor(callback, ctx, &params)
+                ask(callback, ctx, &params).unwrap_or(TwoFactorCallbackResponse::Abort)
             }))
         })
         .await
@@ -171,11 +201,12 @@ async fn login(req: LoginRequest, callback: TwoFactorFn, ctx: Ctx) -> Result<Val
         .await
         .map_err(|e| format!("Brak sesji deweloperskiej: {e}"))?;
 
-    let certs: MaxCertsBehavior<MaxCertsCallbackBox> = if req.allow_revoke {
-        MaxCertsBehavior::Revoke
-    } else {
-        MaxCertsBehavior::Error
-    };
+    let certs: MaxCertsBehavior<MaxCertsCallbackBox> =
+        MaxCertsBehavior::Prompt(Box::new(|certs| {
+            Box::pin(async move {
+                Ok(tokio::task::block_in_place(|| choose_certificate(certs)))
+            })
+        }));
     let mut store: Store = SideloaderBuilder::new(developer, req.email.clone())
         .team_selection(TeamSelection::First)
         .max_certs_behavior(certs)
@@ -263,7 +294,7 @@ async fn install(req: InstallRequest, progress: ProgressFn, ctx: Ctx) -> Result<
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ariva_login(
     request: *const c_char,
-    callback: TwoFactorFn,
+    callback: AskFn,
     ctx: *mut c_void,
 ) -> *mut c_char {
     let ctx = Ctx(ctx);
@@ -300,13 +331,21 @@ pub unsafe extern "C" fn ariva_check_device(request: *const c_char) -> *mut c_ch
 pub unsafe extern "C" fn ariva_install(
     request: *const c_char,
     progress: ProgressFn,
+    choose: AskFn,
     ctx: *mut c_void,
 ) -> *mut c_char {
     let ctx = Ctx(ctx);
-    respond(
+    if let Ok(mut prompt) = certificate_prompt().lock() {
+        *prompt = Some((choose, ctx));
+    }
+    let response = respond(
         unsafe { parse(request) }
             .and_then(|req| runtime().block_on(install(req, progress, ctx))),
-    )
+    );
+    if let Ok(mut prompt) = certificate_prompt().lock() {
+        *prompt = None;
+    }
+    response
 }
 
 /// # Safety
@@ -341,6 +380,16 @@ mod tests {
         ] {
             assert_eq!(serde_json::from_str::<TwoFactorCallbackResponse>(text).is_ok(), ok, "{text}");
         }
+    }
+
+    #[test]
+    fn build_paths_are_removed_from_errors() {
+        let report = " ● Failed to retrieve certificate identity\n ├ /Users/runner/x/sideloader.rs:101\n │\n ● Developer error 7460: Maximum number of certificates reached\n ╰ /Users/runner/x/cert_identity.rs:410\n";
+        assert_eq!(
+            readable(report),
+            "Failed to retrieve certificate identity\nDeveloper error 7460: Maximum number of certificates reached"
+        );
+        assert_eq!(readable("Zwykły błąd"), "Zwykły błąd");
     }
 
     #[test]

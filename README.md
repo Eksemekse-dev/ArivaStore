@@ -12,6 +12,7 @@ i instaluje bezpośrednio na telefonie. To osobny projekt, nie fork SideStore.
 - instalacja ze sklepu lub z pliku IPA,
 - odświeżanie podpisu i przypomnienie dzień przed wygaśnięciem,
 - pliki parowania RPPairing (iOS 26.4+) oraz klasyczne (starsze iOS),
+- wybór certyfikatu do unieważnienia po osiągnięciu limitu (błąd 7460),
 - ręczne ustawienie serwera anisette i nagłówków klienta.
 
 ## Zmiany logowania u Apple (jesień 2026)

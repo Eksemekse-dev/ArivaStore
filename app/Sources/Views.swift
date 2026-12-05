@@ -194,11 +194,10 @@ struct SettingsView: View {
                     TextField("Serwer anisette (puste = domyślny)", text: model.$anisetteURL)
                     TextField("X-Mme-Client-Info (puste = domyślny)", text: model.$clientInfo, axis: .vertical)
                     TextField("User-Agent (puste = domyślny)", text: model.$userAgent, axis: .vertical)
-                    Toggle("Unieważniaj certyfikaty po osiągnięciu limitu", isOn: model.$allowRevoke)
                 } header: {
                     Text("Zaawansowane")
                 } footer: {
-                    Text("Gdy Apple znów zmieni logowanie, wpisz nowe wartości (Client-Info i User-Agent razem), wyloguj się i zaloguj ponownie. Unieważnienie certyfikatu może zepsuć aplikacje z innych narzędzi do sideloadingu.")
+                    Text("Gdy Apple znów zmieni logowanie, wpisz nowe wartości (Client-Info i User-Agent razem), wyloguj się i zaloguj ponownie.")
                 }
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -208,6 +207,67 @@ struct SettingsView: View {
                 if case .success(let url) = result { model.importPairing(from: url) }
             }
         }
+    }
+}
+
+struct CertificateView: View {
+    @EnvironmentObject var model: Model
+    let request: CertificateRequest
+    @State private var selected: Certificate?
+    private let own = ownCertificateSerials()
+
+    private func reply(_ serial: String?) {
+        request.answer(serial)
+        model.certificateChoice = nil
+    }
+
+    private func isOwn(_ certificate: Certificate) -> Bool {
+        own.contains(normalizedSerial(certificate.serial))
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(request.certificates) { certificate in
+                        Button { selected = certificate } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(certificate.machine ?? certificate.name ?? "Certyfikat")
+                                Text("…\(String(certificate.serial.suffix(8)))")
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(.secondary)
+                                if isOwn(certificate) {
+                                    Text("Nim jest podpisana ArivaStore. Nie wybieraj go.")
+                                        .font(.caption.bold())
+                                        .foregroundStyle(.red)
+                                }
+                            }
+                        }
+                    }
+                } header: {
+                    Text("Limit certyfikatów")
+                } footer: {
+                    Text("Wybierz certyfikat do unieważnienia, aby zrobić miejsce na nowy. Aplikacje nim podpisane mogą przestać się otwierać, dopóki nie zainstalujesz ich ponownie.")
+                }
+            }
+            .navigationTitle("Certyfikaty")
+            .toolbar {
+                Button("Anuluj") { reply(nil) }
+            }
+            .confirmationDialog(
+                "Unieważnić ten certyfikat?",
+                isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } }),
+                titleVisibility: .visible,
+                presenting: selected
+            ) { certificate in
+                Button("Unieważnij", role: .destructive) { reply(certificate.serial) }
+            } message: { certificate in
+                Text(isOwn(certificate)
+                     ? "ArivaStore przestanie się otwierać i trzeba ją będzie zainstalować z komputera."
+                     : "Tej operacji nie można cofnąć.")
+            }
+        }
+        .interactiveDismissDisabled()
     }
 }
 

@@ -7,7 +7,6 @@ final class Model: ObservableObject {
     @AppStorage("anisetteURL") var anisetteURL = ""
     @AppStorage("clientInfo") var clientInfo = ""
     @AppStorage("userAgent") var userAgent = ""
-    @AppStorage("allowRevoke") var allowRevoke = false
     @AppStorage("deviceIP") var deviceIP = "10.7.0.1"
     @AppStorage("rpPort") var rpPort = 49152
     @AppStorage("sources") private var sourceList = ""
@@ -19,6 +18,7 @@ final class Model: ObservableObject {
     @Published var progress: Double?
     @Published var message: String?
     @Published var twoFactor: TwoFactorRequest?
+    @Published var certificateChoice: CertificateRequest?
     @Published var hasPairing = FileManager.default.fileExists(atPath: Paths.pairing.path)
 
     var sources: [URL] {
@@ -44,6 +44,7 @@ final class Model: ObservableObject {
             busy = nil
             progress = nil
             twoFactor = nil
+            certificateChoice = nil
             UIApplication.shared.isIdleTimerDisabled = false
             UIApplication.shared.endBackgroundTask(background)
         }
@@ -63,7 +64,6 @@ final class Model: ObservableObject {
             "anisette_url": anisetteURL.trimmingCharacters(in: .whitespaces),
             "client_info": clientInfo,
             "user_agent": userAgent,
-            "allow_revoke": allowRevoke,
         ]
         let team = try await Core.login(request) { challenge in
             Task { @MainActor in self.twoFactor = challenge }
@@ -202,9 +202,11 @@ final class Model: ObservableObject {
         UserDefaults.standard.set(ipa, forKey: "pendingIPA")
         UserDefaults.standard.set(Date(), forKey: "pendingDate")
         defer { UserDefaults.standard.removeObject(forKey: "pendingIPA") }
-        let result = try await Core.install(request) { fraction in
+        let result = try await Core.install(request, progress: { fraction in
             Task { @MainActor in self.progress = min(fraction, 1) }
-        }
+        }, choose: { choice in
+            Task { @MainActor in self.certificateChoice = choice }
+        })
 
         let bundleID = result.bundle_id ?? ipa
         let record = InstalledApp(
