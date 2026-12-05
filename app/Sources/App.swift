@@ -1,53 +1,97 @@
 import SwiftUI
+import UIKit
+
+@MainActor
+final class LaunchCoordinator: ObservableObject {
+    static let shared = LaunchCoordinator()
+    @Published var guestRequest: GuestLaunchRequest?
+
+    private init() {
+        guestRequest = GuestLaunchRequest.parse(from: CommandLine.arguments)
+    }
+}
+
+final class ArivaAppDelegate: NSObject, UIApplicationDelegate {
+    func application(
+        _ application: UIApplication,
+        willFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        if let url = launchOptions?[.url] as? URL,
+           let req = GuestLaunchRequest.parse(from: url) {
+            MainActor.assumeIsolated {
+                LaunchCoordinator.shared.guestRequest = req
+            }
+        }
+        return true
+    }
+
+    func application(
+        _ app: UIApplication,
+        open url: URL,
+        options: [UIApplication.OpenURLOptionsKey: Any] = [:]
+    ) -> Bool {
+        if let req = GuestLaunchRequest.parse(from: url) {
+            Task { @MainActor in
+                LaunchCoordinator.shared.guestRequest = req
+            }
+            return true
+        }
+        return false
+    }
+}
 
 @main
 struct ArivaStoreApp: App {
-    @StateObject private var model = Model()
+    @UIApplicationDelegateAdaptor(ArivaAppDelegate.self) private var delegate
+    @StateObject private var launchCoordinator = LaunchCoordinator.shared
+
     var body: some Scene {
         WindowGroup {
-            RootView().environmentObject(model)
+            Group {
+                if let guest = launchCoordinator.guestRequest {
+                    // Lekki tryb bez GUI ArivaStore i bez procesów sklepu
+                    GuestBootstrapView(request: guest)
+                } else {
+                    StoreShellView()
+                }
+            }
+            .onOpenURL { url in
+                if let req = GuestLaunchRequest.parse(from: url) {
+                    launchCoordinator.guestRequest = req
+                }
+            }
         }
+    }
+}
+
+struct StoreShellView: View {
+    @StateObject private var model = Model()
+    var body: some View {
+        RootView().environmentObject(model)
     }
 }
 
 struct RootView: View {
     @EnvironmentObject var model: Model
     var body: some View {
-        Group {
-            if let appName = model.restartingToApp {
-                VStack(spacing: 14) {
-                    ProgressView()
-                    Text("Zamykanie ArivaStore…")
-                        .font(.headline)
-                    Text("Ponowne uruchamianie w aplikacji \(appName)")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(.systemBackground))
-            } else if let launched = model.launchedApp {
-                ArivaAppHostView(app: launched)
-            } else {
-                TabView {
-                    StoreView().tabItem { Label("Sklep", systemImage: "bag") }
-                    InstalledView().tabItem { Label("Moje aplikacje", systemImage: "square.grid.2x2") }
-                    JITActivatorView().tabItem { Label("Aktywator JIT", systemImage: "bolt.fill") }
-                    SettingsView().tabItem { Label("Ustawienia", systemImage: "gearshape") }
-                }
-                .safeAreaInset(edge: .top) {
-                    if let busy = model.busy {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(busy).font(.subheadline.weight(.medium))
-                            if let progress = model.progress {
-                                ProgressView(value: progress)
-                            } else {
-                                ProgressView().frame(maxWidth: .infinity)
-                            }
-                        }
-                        .padding()
-                        .background(.thinMaterial)
+        TabView {
+            StoreView().tabItem { Label("Sklep", systemImage: "bag") }
+            InstalledView().tabItem { Label("Moje aplikacje", systemImage: "square.grid.2x2") }
+            JITActivatorView().tabItem { Label("Aktywator JIT", systemImage: "bolt.fill") }
+            SettingsView().tabItem { Label("Ustawienia", systemImage: "gearshape") }
+        }
+        .safeAreaInset(edge: .top) {
+            if let busy = model.busy {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(busy).font(.subheadline.weight(.medium))
+                    if let progress = model.progress {
+                        ProgressView(value: progress)
+                    } else {
+                        ProgressView().frame(maxWidth: .infinity)
                     }
                 }
+                .padding()
+                .background(.thinMaterial)
             }
         }
         .alert("ArivaStore", isPresented: Binding(
@@ -78,6 +122,11 @@ struct RootView: View {
         .background {
             Color.clear.sheet(item: $model.pending) { item in
                 OptionsView(item: item, memoryLimit: model.increasedMemoryLimit)
+            }
+        }
+        .background {
+            Color.clear.sheet(item: $model.shortcutSetupApp) { app in
+                ShortcutSetupView(app: app)
             }
         }
         .task { await model.reload() }

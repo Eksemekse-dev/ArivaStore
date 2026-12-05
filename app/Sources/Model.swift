@@ -1,3 +1,4 @@
+import Darwin
 import SwiftUI
 import UIKit
 
@@ -13,6 +14,8 @@ final class Model: ObservableObject {
     @AppStorage("increasedMemoryLimit") var increasedMemoryLimit = true
     @AppStorage("autoJITDefault") var autoJITDefault = true
     @AppStorage("defaultJITScript") var defaultJITScript = "universal.js"
+    @AppStorage("hasLauncherShortcut") var hasLauncherShortcut = false
+    @AppStorage("launcherWebURL") var launcherWebURL = "https://ais-pre-wsikjtppx3rhzlo7nvvjgm-742082803261.europe-west2.run.app/launch.html"
 
     @Published var catalogs: [URL: Source] = [:]
     @Published var installed: [InstalledApp] = []
@@ -24,8 +27,7 @@ final class Model: ObservableObject {
     @Published var certificateChoice: CertificateRequest?
     @Published var targetChoice: PendingTargetChoice?
     @Published var pending: PendingInstall?
-    @Published var launchedApp: InstalledApp?
-    @Published var restartingToApp: String?
+    @Published var shortcutSetupApp: InstalledApp?
     @Published var hasPairing = FileManager.default.fileExists(atPath: Paths.pairing.path)
 
     @Published var jitScripts: [JITScript] = []
@@ -49,7 +51,6 @@ final class Model: ObservableObject {
         jitScripts = JITEngine.loadScripts()
     }
 
-    /// Jedna operacja naraz; błędy trafiają do alertu.
     private func run(_ title: String, _ work: @escaping () async throws -> Void) {
         guard busy == nil else { return }
         busy = title
@@ -223,6 +224,22 @@ final class Model: ObservableObject {
                 "ipa_path": file.path,
                 "dest_dir": dest.path,
             ])
+
+            var signed = false
+            if let appPath = unpacked.app_path {
+                if self.teamID == nil, let password = Keychain.load(), !self.email.isEmpty {
+                    try? await self.signIn(password: password)
+                }
+                if self.teamID != nil {
+                    self.busy = "Podpisywanie \(choice.title).app certyfikatem…"
+                    var req = self.optionalDeviceRequest()
+                    req["app_path"] = appPath
+                    if let res = try? await Core.signGuestApp(req) {
+                        signed = res.signed
+                    }
+                }
+            }
+
             let bundleID = unpacked.bundle_id ?? choice.bundleID ?? choice.ipa
             let record = InstalledApp(
                 bundleID: bundleID,
@@ -237,10 +254,13 @@ final class Model: ObservableObject {
                 containerDir: containerDir,
                 executableName: unpacked.executable,
                 appPath: unpacked.app_path,
-                urlScheme: unpacked.url_scheme
+                urlScheme: unpacked.url_scheme,
+                signedWithCert: signed
             )
             try self.save(record)
-            self.message = "Zainstalowano \(record.name) w ArivaStore."
+            self.message = signed
+                ? "Zainstalowano i podpisano \(record.name) w ArivaStore."
+                : "Zainstalowano \(record.name) w ArivaStore. Zaloguj się w Ustawieniach, aby podpisać plik .app certyfikatem przy starcie."
         }
     }
 
@@ -373,7 +393,7 @@ final class Model: ObservableObject {
         try? JSONEncoder().encode(installed).write(to: Paths.installed, options: .atomic)
     }
 
-    // MARK: Kontener Ariva & Aktywator JIT
+    // MARK: Zimny start aplikacji w Ariva przez skrót + stronę przekierowania
 
     func setAutoJIT(for app: InstalledApp, enabled: Bool) {
         guard let idx = installed.firstIndex(where: { $0.id == app.id }) else { return }
@@ -388,26 +408,81 @@ final class Model: ObservableObject {
     }
 
     func launchInAriva(_ app: InstalledApp) {
-        Task {
-            if app.autoJITOnLaunch {
-                await activateJIT(for: app, scriptName: app.jitScriptName, onLaunch: true)
-            } else {
-                jitLogs = ["Uruchomiono \(app.name) bez aktywacji JIT."]
-            }
-            await enterLaunchedApp(app)
+        if !hasLauncherShortcut {
+            shortcutSetupApp = app
+            return
+        }
+        run("Przygotowanie uruchomienia \(app.name)…") {
+            try await self.signAndColdBootViaShortcut(app)
         }
     }
 
-    func exitLaunchedApp() {
-        launchedApp = nil
-        restartingToApp = nil
+    func createShortcutAndLaunch(_ app: InstalledApp) {
+        shortcutSetupApp = nil
+        hasLauncherShortcut = true
+        run("Tworzenie skrótu i uruchamianie \(app.name)…") {
+            try await self.signAndColdBootViaShortcut(app, createShortcutFirst: true)
+        }
     }
 
-    private func enterLaunchedApp(_ app: InstalledApp) async {
-        restartingToApp = app.name
-        try? await Task.sleep(nanoseconds: 450_000_000)
-        restartingToApp = nil
-        launchedApp = app
+    func launchRedirectURL(for app: InstalledApp) -> URL? {
+        var comps = URLComponents(string: launcherWebURL.trimmingCharacters(in: .whitespacesAndNewlines))
+        comps?.queryItems = [
+            URLQueryItem(name: "app", value: app.name),
+            URLQueryItem(name: "jit", value: app.autoJITOnLaunch ? "1" : "0"),
+            URLQueryItem(name: "script", value: app.jitScriptIdOrDefault),
+        ]
+        return comps?.url
+    }
+
+    private func signAndColdBootViaShortcut(_ app: InstalledApp, createShortcutFirst: Bool = false) async throws {
+        // 1. Podpisz plik .app certyfikatem użytkownika, jeśli nie został jeszcze podpisany.
+        if !app.signedWithCert, let appPath = app.appPath {
+            if teamID == nil {
+                guard let password = Keychain.load(), !email.isEmpty else {
+                    throw CoreError(message: "Zaloguj się na Apple ID w Ustawieniach, aby podpisać plik .app certyfikatem.")
+                }
+                busy = "Logowanie…"
+                try await signIn(password: password)
+            }
+            busy = "Podpisywanie \(app.name).app certyfikatem…"
+            var req = optionalDeviceRequest()
+            req["app_path"] = appPath
+            _ = try await Core.signGuestApp(req)
+            if let idx = installed.firstIndex(where: { $0.id == app.id }) {
+                installed[idx].signedWithCert = true
+                try? JSONEncoder().encode(installed).write(to: Paths.installed, options: .atomic)
+            }
+        }
+
+        guard let webURL = launchRedirectURL(for: app) else {
+            throw CoreError(message: "Niepoprawny adres strony przekierowania launchera w Ustawieniach.")
+        }
+
+        // 2. Uruchom skrót (lub stronę przekierowania) i zamknij ArivaStore,
+        //    aby strona odpaliła Arivę na nowo z argumentem arivastore://start?app=...
+        if createShortcutFirst,
+           let createURL = URL(string: "shortcuts://create-shortcut"),
+           await UIApplication.shared.open(createURL) {
+            return
+        }
+
+        var shortcutComps = URLComponents(string: "shortcuts://run-shortcut")
+        shortcutComps?.queryItems = [
+            URLQueryItem(name: "name", value: "ArivaStart"),
+            URLQueryItem(name: "input", value: "text"),
+            URLQueryItem(name: "text", value: webURL.absoluteString),
+        ]
+
+        if let shortcutURL = shortcutComps?.url, await UIApplication.shared.open(shortcutURL) {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            exit(0)
+        } else if await UIApplication.shared.open(webURL) {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            exit(0)
+        } else {
+            throw CoreError(message: "Nie udało się uruchomić skrótu ani strony przekierowania.")
+        }
     }
 
     func importJITScript(from url: URL) {
@@ -459,7 +534,7 @@ final class Model: ObservableObject {
                         message = "Aktywowano JIT dla \(app.name). Otwórz aplikację z ekranu początkowego."
                     }
                 } else {
-                    await enterLaunchedApp(app)
+                    launchInAriva(app)
                 }
             }
         } catch {
@@ -468,5 +543,11 @@ final class Model: ObservableObject {
                 message = error.localizedDescription
             }
         }
+    }
+}
+
+private extension InstalledApp {
+    var jitScriptIdOrDefault: String {
+        jitScriptName.isEmpty ? "universal.js" : jitScriptName
     }
 }

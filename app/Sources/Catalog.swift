@@ -79,10 +79,11 @@ struct InstalledApp: Codable, Identifiable {
     var executableName: String?
     var appPath: String?
     var urlScheme: String?
+    var signedWithCert: Bool = false
 
     enum CodingKeys: String, CodingKey {
         case bundleID, name, version, expires, ipa, options
-        case target, autoJITOnLaunch, jitScriptName, containerDir, executableName, appPath, urlScheme
+        case target, autoJITOnLaunch, jitScriptName, containerDir, executableName, appPath, urlScheme, signedWithCert
     }
 
     init(
@@ -98,7 +99,8 @@ struct InstalledApp: Codable, Identifiable {
         containerDir: String? = nil,
         executableName: String? = nil,
         appPath: String? = nil,
-        urlScheme: String? = nil
+        urlScheme: String? = nil,
+        signedWithCert: Bool = false
     ) {
         self.bundleID = bundleID
         self.name = name
@@ -113,6 +115,7 @@ struct InstalledApp: Codable, Identifiable {
         self.executableName = executableName
         self.appPath = appPath
         self.urlScheme = urlScheme
+        self.signedWithCert = signedWithCert
     }
 
     init(from decoder: Decoder) throws {
@@ -130,6 +133,7 @@ struct InstalledApp: Codable, Identifiable {
         executableName = try c.decodeIfPresent(String.self, forKey: .executableName)
         appPath = try c.decodeIfPresent(String.self, forKey: .appPath)
         urlScheme = try c.decodeIfPresent(String.self, forKey: .urlScheme)
+        signedWithCert = try c.decodeIfPresent(Bool.self, forKey: .signedWithCert) ?? false
     }
 }
 

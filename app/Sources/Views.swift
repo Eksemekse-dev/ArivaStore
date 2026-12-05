@@ -258,110 +258,46 @@ struct InstalledView: View {
     }
 }
 
-struct ArivaAppHostView: View {
+struct ShortcutSetupView: View {
     @EnvironmentObject var model: Model
     let app: InstalledApp
-    @State private var loadedStatus = "Ładowanie pakietu .app…"
-    @State private var appIconImage: UIImage?
-    @State private var bundleFiles: [String] = []
-
-    private func resolveAppURL() -> URL? {
-        if let appPath = app.appPath {
-            let url = URL(fileURLWithPath: appPath)
-            if FileManager.default.fileExists(atPath: url.path) { return url }
-        }
-        if let containerDir = app.containerDir {
-            let payload = Paths.arivaApps.appendingPathComponent(containerDir).appendingPathComponent("Payload")
-            let contents = (try? FileManager.default.contentsOfDirectory(at: payload, includingPropertiesForKeys: nil)) ?? []
-            return contents.first(where: { $0.pathExtension == "app" })
-        }
-        return nil
-    }
-
-    private func bootApplicationPackage() {
-        guard let appURL = resolveAppURL() else {
-            loadedStatus = "Nie znaleziono rozpakowanego folderu .app"
-            return
-        }
-        let items = (try? FileManager.default.contentsOfDirectory(atPath: appURL.path)) ?? []
-        bundleFiles = items.sorted()
-
-        if let iconName = items.first(where: { $0.lowercased().contains("appicon") && $0.lowercased().hasSuffix(".png") }),
-           let image = UIImage(contentsOfFile: appURL.appendingPathComponent(iconName).path) {
-            appIconImage = image
-        }
-
-        if let exe = app.executableName {
-            let exePath = appURL.appendingPathComponent(exe).path
-            if let handle = dlopen(exePath, RTLD_LAZY | RTLD_LOCAL) {
-                loadedStatus = "Załadowano binarkę Mach-O: \(exe)"
-                _ = handle
-            } else if let bundle = Bundle(url: appURL), bundle.isLoaded || (try? bundle.loadAndReturnError()) != nil {
-                loadedStatus = "Załadowano pakiet Bundle: \(exe)"
-            } else {
-                let err = dlerror().map { String(cString: $0) } ?? "Uruchomiono GUI hosta"
-                loadedStatus = "Gotowe GUI (\(exe)): \(err)"
-            }
-        } else {
-            loadedStatus = "Gotowe GUI aplikacji \(app.name)"
-        }
-    }
 
     var body: some View {
         NavigationStack {
-            List {
+            Form {
                 Section {
-                    HStack(spacing: 14) {
-                        if let appIconImage {
-                            Image(uiImage: appIconImage)
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: 60, height: 60)
-                                .clipShape(RoundedRectangle(cornerRadius: 14))
-                        } else {
-                            RoundedRectangle(cornerRadius: 14)
-                                .fill(Color.accentColor.opacity(0.15))
-                                .frame(width: 60, height: 60)
-                                .overlay(Image(systemName: "app.fill").font(.title2))
-                        }
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(app.name).font(.title3.bold())
-                            Text(app.bundleID).font(.caption.monospaced()).foregroundStyle(.secondary)
-                            Text(app.autoJITOnLaunch ? "JIT aktywowany (\(app.jitScriptName))" : "Uruchomiono bez JIT")
-                                .font(.caption)
-                                .foregroundStyle(app.autoJITOnLaunch ? .green : .secondary)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                    Text(loadedStatus)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
+                    Text("Aby uruchomić sam plik .app bez interfejsu Arivy, Ariva tworzy skrót „ArivaStart”, wyłącza się, a skrót przez stronę przekierowania odpala Arivę z argumentem start=\"\(app.name)\".")
+                        .font(.subheadline)
+                } header: {
+                    Text("Skrót uruchamiania")
                 }
 
-                if !bundleFiles.isEmpty {
-                    Section("Zasoby pakietu .app") {
-                        ForEach(bundleFiles.prefix(20), id: \.self) { entry in
-                            Text(entry).font(.caption.monospaced())
-                        }
+                if let url = model.launchRedirectURL(for: app) {
+                    Section("Adres strony przekierowania") {
+                        Text(url.absoluteString)
+                            .font(.caption.monospaced())
+                            .textSelection(.enabled)
                     }
                 }
 
-                if !model.jitLogs.isEmpty {
-                    Section("Dziennik uruchomienia i debuggera") {
-                        ForEach(Array(model.jitLogs.enumerated()), id: \.offset) { _, line in
-                            Text(line).font(.caption.monospaced())
-                        }
+                Section {
+                    Button("Utwórz skrót i uruchom \(app.name)") {
+                        model.createShortcutAndLaunch(app)
+                    }
+                    Button("Otwórz bezpośrednio przez stronę i wyłącz Arivę") {
+                        model.shortcutSetupApp = nil
+                        model.hasLauncherShortcut = true
+                        model.launchInAriva(app)
                     }
                 }
             }
-            .navigationTitle(app.name)
+            .navigationTitle("Konfiguracja skrótu")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Wróć do ArivaStore") { model.exitLaunchedApp() }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Anuluj") { model.shortcutSetupApp = nil }
                 }
             }
-            .onAppear { bootApplicationPackage() }
         }
     }
 }
@@ -483,10 +419,18 @@ struct SettingsView: View {
                             Text(script.name).tag(script.name)
                         }
                     }
+                    TextField("Strona przekierowania (launch.html)", text: model.$launcherWebURL)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    LabeledContent("Skrót ArivaStart", value: model.hasLauncherShortcut ? "Utworzony" : "Brak")
+                    if model.hasLauncherShortcut {
+                        Button("Resetuj skrót") { model.hasLauncherShortcut = false }
+                    }
                 } header: {
                     Text("Debugger Ariva i Auto-JIT")
                 } footer: {
-                    Text("Gdy włączone, aplikacje uruchamiane wewnątrz Ariva otrzymują JIT automatycznie od debuggera Ariva.")
+                    Text("Gdy włączone, aplikacje uruchamiane wewnątrz Ariva otrzymują JIT automatycznie i startują w lekkim trybie bez GUI Arivy.")
                 }
 
                 Section {

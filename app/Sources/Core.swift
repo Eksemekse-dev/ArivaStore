@@ -119,6 +119,11 @@ enum Core {
         let url_scheme: String?
     }
 
+    struct SignGuestResult: Decodable {
+        let signed: Bool
+        let app_path: String?
+    }
+
     struct JITActivationResult: Decodable {
         let bundle_id: String?
         let mode: String?
@@ -171,6 +176,11 @@ enum Core {
     static func checkDevice(_ request: [String: Any]) async throws -> DeviceInfo {
         let body = try json(request)
         return try await background { try decode(ariva_check_device(body)) }
+    }
+
+    static func signGuestApp(_ request: [String: Any]) async throws -> SignGuestResult {
+        let body = try json(request)
+        return try await background { try decode(ariva_sign_guest_app(body)) }
     }
 
     static func unpackIPA(_ request: [String: Any]) async throws -> UnpackedApp {

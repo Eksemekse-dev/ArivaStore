@@ -4,7 +4,9 @@ use std::{fs, ops::Range, path::Path, path::PathBuf};
 
 const MH_MAGIC_64: u32 = 0xfeed_facf;
 const FAT_MAGIC: u32 = 0xcafe_babe;
+const MH_EXECUTE: u32 = 2;
 const MH_DYLIB: u32 = 6;
+const LC_MAIN: u32 = 0x8000_0028;
 const CPU_ARM64: u32 = 0x0100_000c;
 const LC_SEGMENT_64: u32 = 0x19;
 const LC_LOAD_DYLIB: u32 = 0xc;
@@ -187,6 +189,67 @@ pub fn inject_all(app: &Path, executable: &Path, dylibs: &[PathBuf]) -> Result<(
     fs::write(executable, binary).map_err(|e| e.to_string())
 }
 
+
+fn le64(data: &[u8], at: usize) -> Result<u64, String> {
+    let bytes = data.get(at..at + 8).ok_or(BROKEN)?;
+    Ok(u64::from_le_bytes(bytes.try_into().map_err(|_| BROKEN)?))
+}
+
+fn convert_slice_to_dylib(slice: &mut [u8]) -> Result<Option<u64>, String> {
+    if le(slice, 0)? != MH_MAGIC_64 {
+        return Err(BROKEN.into());
+    }
+    if le(slice, 4)? != CPU_ARM64 {
+        return Ok(None);
+    }
+    if le(slice, 12)? == MH_EXECUTE {
+        put(slice, 12, MH_DYLIB);
+    }
+
+    let mut entry_offset: Option<u64> = None;
+    let mut main_cmd: Option<(usize, usize)> = None;
+
+    for (kind, at, size) in commands(slice)? {
+        if kind == LC_SEGMENT_64 {
+            if slice.get(at + 8..at + 18) == Some(b"__PAGEZERO") {
+                slice[at + 8..at + 24].copy_from_slice(b"__ARIVAPZ\0\0\0\0\0\0\0");
+                slice[at + 24..at + 40].fill(0);
+            }
+        } else if kind == LC_MAIN {
+            entry_offset = Some(le64(slice, at + 8)?);
+            main_cmd = Some((at, size));
+        }
+    }
+
+    if let Some((at, size)) = main_cmd {
+        let count = le(slice, 16)?;
+        let used = le(slice, 20)? as usize;
+        let end = HEADER + used;
+        if at + size <= end && end <= slice.len() {
+            slice.copy_within(at + size..end, at);
+            slice[end - size..end].fill(0);
+            put(slice, 16, count.saturating_sub(1));
+            put(slice, 20, used.saturating_sub(size) as u32);
+        }
+    }
+
+    Ok(entry_offset)
+}
+
+/// Konwertuje plik wykonywalny `.app` (`MH_EXECUTE`) na `MH_DYLIB` pod `dlopen`
+/// i zwraca offset wejścia z `LC_MAIN`.
+pub fn convert_to_dylib(executable: &Path) -> Result<Option<u64>, String> {
+    let mut data = fs::read(executable).map_err(|e| format!("Błąd odczytu pliku wykonywalnego: {e}"))?;
+    let mut entry: Option<u64> = None;
+    for range in slices(&data)? {
+        if let Some(found) = convert_slice_to_dylib(&mut data[range])? {
+            entry = Some(found);
+        }
+    }
+    fs::write(executable, data).map_err(|e| format!("Błąd zapisu pliku wykonywalnego: {e}"))?;
+    Ok(entry)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -224,6 +287,30 @@ mod tests {
         assert!(inject(&mut fake(200), "@executable_path/Frameworks/A.dylib").is_err());
         assert!(inject(&mut [0u8; 64], "x").is_err());
         assert!(inject(&mut [], "x").is_err());
+    }
+
+    #[test]
+    fn converts_execute_to_dylib_and_removes_lc_main() {
+        let mut file = vec![0u8; 1024];
+        put(&mut file, 0, MH_MAGIC_64);
+        put(&mut file, 4, CPU_ARM64);
+        put(&mut file, 12, MH_EXECUTE);
+        put(&mut file, 16, 2);
+        put(&mut file, 20, 96);
+        // LC_SEGMENT_64 (__PAGEZERO)
+        put(&mut file, 32, LC_SEGMENT_64);
+        put(&mut file, 36, 72);
+        file[40..50].copy_from_slice(b"__PAGEZERO");
+        // LC_MAIN
+        put(&mut file, 104, LC_MAIN);
+        put(&mut file, 108, 24);
+        file[112..120].copy_from_slice(&0x4000u64.to_le_bytes());
+
+        let entry = convert_slice_to_dylib(&mut file).unwrap();
+        assert_eq!(entry, Some(0x4000));
+        assert_eq!(le(&file, 12).unwrap(), MH_DYLIB);
+        assert_eq!(le(&file, 16).unwrap(), 1);
+        assert_eq!(&file[40..49], b"__ARIVAPZ");
     }
 
     /// Prawdziwy program i dylib z clanga: po wstrzyknięciu dylib musi się załadować.

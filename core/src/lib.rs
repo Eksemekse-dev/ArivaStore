@@ -94,6 +94,19 @@ struct UnpackRequest {
 }
 
 #[derive(Deserialize)]
+struct SignGuestAppRequest {
+    app_path: PathBuf,
+    #[serde(default)]
+    pairing_path: Option<PathBuf>,
+    #[serde(default)]
+    device_ip: String,
+    #[serde(default)]
+    rp_port: u16,
+    #[serde(default)]
+    fallback_ips: Vec<String>,
+}
+
+#[derive(Deserialize)]
 struct ActivateJitRequest {
     bundle_id: String,
     #[serde(default)]
@@ -450,6 +463,82 @@ fn unpack_ipa(req: UnpackRequest) -> Result<Value, String> {
         "app_path": app.to_string_lossy(),
         "url_scheme": first_url_scheme(&info),
     }))
+}
+
+async fn sign_guest_app(req: SignGuestAppRequest) -> Result<Value, String> {
+    let mut info = plist::Value::from_file(req.app_path.join("Info.plist"))
+        .ok()
+        .and_then(plist::Value::into_dictionary)
+        .ok_or("Nie można odczytać Info.plist aplikacji.")?;
+
+    let exe_name = info
+        .get("CFBundleExecutable")
+        .and_then(plist::Value::as_string)
+        .ok_or("Brak CFBundleExecutable w Info.plist.")?
+        .to_string();
+
+    if let Some(entry_offset) = macho::convert_to_dylib(&req.app_path.join(&exe_name))? {
+        info.insert(
+            "ArivaEntryOffset".to_string(),
+            plist::Value::Integer((entry_offset as i64).into()),
+        );
+        let _ = plist::Value::Dictionary(info).to_file_binary(req.app_path.join("Info.plist"));
+    }
+
+    let mut guard = session().lock().await;
+    let store = guard
+        .as_mut()
+        .ok_or("Zaloguj się na Apple ID w Ustawieniach, aby podpisać plik .app certyfikatem.")?;
+    let team = store.get_team().await.map_err(|e| e.to_string())?;
+
+    let udid = if let Some(pairing_path) = req.pairing_path.as_ref().filter(|p| p.exists()) {
+        let ip = if req.device_ip.is_empty() { "10.7.0.1" } else { &req.device_ip };
+        let port = if req.rp_port == 0 { 49152 } else { req.rp_port };
+        let mut device = device::Device::connect(pairing_path, ip, port, &req.fallback_ips).await?;
+        let dinfo = device.info().await?;
+        let _ = store
+            .get_dev_session()
+            .ensure_device_registered(&team, &dinfo.name, &dinfo.udid, None)
+            .await;
+        Some(dinfo.udid)
+    } else {
+        None
+    };
+
+    let (signed_app, _) = store
+        .sign_app(
+            req.app_path.clone(),
+            Some(team),
+            false,
+            Some(|_: f32| async {}),
+            None,
+            udid.as_deref(),
+        )
+        .await
+        .map_err(|e| format!("Podpisywanie pliku .app nieudane: {e}"))?;
+
+    if signed_app != req.app_path {
+        let backup = req.app_path.with_extension("app.bak");
+        let _ = std::fs::remove_dir_all(&backup);
+        std::fs::rename(&req.app_path, &backup).map_err(|e| e.to_string())?;
+        if let Err(e) = std::fs::rename(&signed_app, &req.app_path) {
+            let _ = std::fs::rename(&backup, &req.app_path);
+            return Err(format!("Nie można zapisać podpisanego .app: {e}"));
+        }
+        let _ = std::fs::remove_dir_all(&backup);
+    }
+
+    Ok(json!({ "signed": true, "app_path": req.app_path.to_string_lossy() }))
+}
+
+/// # Safety
+/// `request` to poprawny napis C.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ariva_sign_guest_app(request: *const c_char) -> *mut c_char {
+    respond(
+        unsafe { parse::<SignGuestAppRequest>(request) }
+            .and_then(|req| runtime().block_on(sign_guest_app(req))),
+    )
 }
 
 /// # Safety
