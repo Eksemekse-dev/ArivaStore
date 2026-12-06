@@ -119,13 +119,10 @@ enum ArivaCore {
         let url_scheme: String?
     }
 
-    struct SignGuestResult: Decodable {
-        let signed: Bool
-        let app_path: String?
-        let team_id: String?
-        let serial: String?
-        let p12_hex: String?
-        let password: String?
+    struct Certificate: Decodable {
+        let team_id: String
+        let p12_hex: String
+        let password: String
     }
 
     private static func decode<T: Decodable>(_ pointer: UnsafeMutablePointer<CChar>?) throws -> T {
@@ -174,9 +171,19 @@ enum ArivaCore {
         return try await background { try decode(ariva_check_device(body)) }
     }
 
-    static func signGuestApp(_ request: [String: Any]) async throws -> SignGuestResult {
-        let body = try json(request)
-        return try await background { try decode(ariva_sign_guest_app(body)) }
+    static func exportCertificate(choose: @escaping (ArivaCertificateRequest) -> Void) async throws -> Certificate {
+        try await background {
+            let context = Unmanaged.passRetained(ArivaInstallContext(report: { _ in }, choose: choose))
+            defer { context.release() }
+            return try decode(ariva_export_certificate({ ctx, params in
+                guard let ctx, let params,
+                      let list = try? JSONDecoder().decode([ArivaCertificate].self, from: Data(String(cString: params).utf8))
+                else { return nil }
+                let request = ArivaCertificateRequest(certificates: list)
+                Unmanaged<ArivaInstallContext>.fromOpaque(ctx).takeUnretainedValue().choose(request)
+                return request.wait().map { strdup("\"\($0)\"") } ?? nil
+            }, context.toOpaque()))
+        }
     }
 
     static func unpackIPA(_ request: [String: Any]) async throws -> UnpackedApp {

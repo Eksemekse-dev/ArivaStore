@@ -21,42 +21,83 @@ struct LCTabView: View {
 
     let pub = NotificationCenter.default.publisher(for: UIScene.didDisconnectNotification)
     
-    var body: some View {
-        TabView(selection: $sharedModel.selectedTab) {
-            if DataManager.shared.model.multiLCStatus != 2 {
-                LCSourcesView()
-                    .tabItem {
-                        Label("lc.tabView.sources".loc, systemImage: "books.vertical")
-                    }
-                    .tag(LCTabIdentifier.sources)
+    @StateObject private var arivaModel = ArivaModel()
+
+    /// Ustawienia, tweaki i źródła LC otwierają się nad zakładką „Aplikacje LC”.
+    private static let sheetTabs: [LCTabIdentifier] = [.settings, .tweaks, .sources]
+
+    private var tabSelection: Binding<LCTabIdentifier> {
+        Binding(
+            get: { Self.sheetTabs.contains(sharedModel.selectedTab) ? .apps : sharedModel.selectedTab },
+            set: { sharedModel.selectedTab = $0 })
+    }
+
+    private var tabs: some View {
+        TabView(selection: tabSelection) {
+            if #available(iOS 16.0, *) {
+                ArivaStoreView()
+                    .tabItem { Label("Sklep", systemImage: "bag") }
+                    .tag(LCTabIdentifier.ariva)
             }
             LCAppListView()
                 .tabItem {
-                    Label("lc.tabView.apps".loc, systemImage: "square.stack.3d.up.fill")
+                    Label("Aplikacje LC", systemImage: "square.stack.3d.up.fill")
                 }
                 .tag(LCTabIdentifier.apps)
-            if DataManager.shared.model.multiLCStatus != 2 {
-                LCTweaksView()
-                    .tabItem{
-                        Label("lc.tabView.tweaks".loc, systemImage: "wrench.and.screwdriver")
-                    }
-                    .tag(LCTabIdentifier.tweaks)
-            }
-            
             if #available(iOS 16.0, *) {
-                ArivaTabView()
-                    .tabItem {
-                        Label("Ariva", systemImage: "bag")
-                    }
-                    .tag(LCTabIdentifier.ariva)
+                ArivaInstallView()
+                    .tabItem { Label("Instaluj IPA", systemImage: "square.and.arrow.down") }
+                    .tag(LCTabIdentifier.install)
+                ArivaJITView()
+                    .tabItem { Label("Aktywuj JIT", systemImage: "bolt.fill") }
+                    .tag(LCTabIdentifier.jit)
+                ArivaMoreView()
+                    .tabItem { Label("Ariva", systemImage: "person.crop.circle") }
+                    .tag(LCTabIdentifier.arivaMore)
             }
-
-            LCSettingsView()
-                .tabItem {
-                    Label("lc.tabView.settings".loc, systemImage: "gearshape.fill")
-                }
-                .tag(LCTabIdentifier.settings)
         }
+        .sheet(isPresented: Binding(
+            get: { Self.sheetTabs.contains(sharedModel.selectedTab) },
+            set: { if !$0 && Self.sheetTabs.contains(sharedModel.selectedTab) { sharedModel.selectedTab = .apps } })
+        ) {
+            VStack(spacing: 0) {
+                HStack {
+                    Spacer()
+                    Button("Gotowe") { sharedModel.selectedTab = .apps }
+                        .padding()
+                }
+                switch sharedModel.selectedTab {
+                case .tweaks: LCTweaksView()
+                case .sources: LCSourcesView()
+                default: LCSettingsView()
+                }
+            }
+            .environmentObject(sharedModel)
+            .environmentObject(sceneDelegate)
+            .environmentObject(downloadHelper)
+        }
+    }
+
+    @ViewBuilder
+    private var arivaTabs: some View {
+        if #available(iOS 16.0, *) {
+            tabs
+                .modifier(ArivaOverlays())
+                .environmentObject(arivaModel)
+                .onAppear {
+                    arivaModel.handoffToLiveContainer = { [weak sharedModel] url in
+                        guard let sharedModel else { return }
+                        sharedModel.selectedTab = .apps
+                        sharedModel.deepLink = url
+                    }
+                }
+        } else {
+            tabs
+        }
+    }
+
+    var body: some View {
+        arivaTabs
         .downloadAlert(helper: downloadHelper)
         .environmentObject(downloadHelper)
         .alert("lc.common.error".loc, isPresented: $errorShow){

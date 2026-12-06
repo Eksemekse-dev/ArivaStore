@@ -174,7 +174,7 @@
 	<key>NSIdentityUsageDescription</key>
 	<string>The guest app is requesting for this permission.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>The guest app is requesting for this permission.</string>
+	<string>ArivaStore łączy się z tym urządzeniem przez LocalDevVPN (instalacja i JIT). Aplikacje w kontenerze też mogą korzystać z sieci lokalnej.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>The guest app is requesting for this permission.</string>
 	<key>NSLocationDefaultAccuracyReduced</key>

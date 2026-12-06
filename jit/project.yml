@@ -1,0 +1,42 @@
+# StikJIT (MPL-2.0) jako osobny framework, budowany przez scripts/build-ipa.sh.
+# Ustawienia pochodzą z project.yml StikJIT.
+name: StikJIT
+options:
+  deploymentTarget:
+    iOS: "17.4"
+targets:
+  StikJIT:
+    type: framework
+    platform: iOS
+    sources:
+      - path: ../vendor/StikJIT/Sources
+        group: StikJIT
+      - path: ../vendor/StikJIT/Scripts
+        buildPhase: resources
+      - path: StikJIT+Launch.swift
+      - path: ArivaBridge.swift
+    dependencies:
+      - sdk: JavaScriptCore.framework
+      - sdk: Network.framework
+      - sdk: Security.framework
+      - sdk: CFNetwork.framework
+      - sdk: SystemConfiguration.framework
+      - sdk: IOKit.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.eksemekse.arivastore.stikjit
+        PRODUCT_NAME: StikJIT
+        ARCHS: arm64
+        SWIFT_VERSION: "5.0"
+        MARKETING_VERSION: "2.0.1"
+        CURRENT_PROJECT_VERSION: "12"
+        GENERATE_INFOPLIST_FILE: YES
+        CLANG_CXX_LIBRARY: "libc++"
+        DEFINES_MODULE: YES
+        BUILD_LIBRARY_FOR_DISTRIBUTION: YES
+        SKIP_INSTALL: YES
+        SWIFT_INCLUDE_PATHS: "$(SRCROOT)/../vendor/StikJIT/idevice $(SRCROOT)/../vendor/StikJIT/iokit"
+        HEADER_SEARCH_PATHS: "$(SRCROOT)/../vendor/StikJIT/idevice $(SRCROOT)/../vendor/StikJIT/iokit"
+        LIBRARY_SEARCH_PATHS: "$(SRCROOT)/../vendor/StikJIT/idevice"
+        OTHER_LDFLAGS: "$(inherited) -Wl,-hidden-lidevice_ffi"
+        DEAD_CODE_STRIPPING: YES

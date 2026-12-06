@@ -94,13 +94,6 @@ struct UnpackRequest {
     dest_dir: PathBuf,
 }
 
-#[derive(Deserialize)]
-struct SignGuestAppRequest {
-    app_path: PathBuf,
-    #[serde(default)]
-    data_dir: Option<PathBuf>,
-}
-
 #[derive(Clone)]
 struct SessionMeta {
     data_dir: PathBuf,
@@ -472,51 +465,25 @@ fn unpack_ipa(req: UnpackRequest) -> Result<Value, String> {
     }))
 }
 
-async fn sign_guest_app(req: SignGuestAppRequest) -> Result<Value, String> {
-    let mut info = plist::Value::from_file(req.app_path.join("Info.plist"))
-        .ok()
-        .and_then(plist::Value::into_dictionary)
-        .ok_or("Nie można odczytać Info.plist aplikacji.")?;
-
-    let exe_name = info
-        .get("CFBundleExecutable")
-        .and_then(plist::Value::as_string)
-        .ok_or("Brak CFBundleExecutable w Info.plist.")?
-        .to_string();
-
-    if let Some(entry_offset) = macho::convert_to_dylib(&req.app_path.join(&exe_name))? {
-        info.insert(
-            "ArivaEntryOffset".to_string(),
-            plist::Value::Integer((entry_offset as i64).into()),
-        );
-        let _ = plist::Value::Dictionary(info).to_file_binary(req.app_path.join("Info.plist"));
-    }
-
+/// Certyfikat ArivaStore (z kluczem) jako .p12 dla silnika LiveContainer.
+async fn export_certificate() -> Result<Value, String> {
     let mut guard = session().lock().await;
-    let store = guard
-        .as_mut()
-        .ok_or("Zaloguj się na Apple ID w Ustawieniach, aby podpisać plik .app certyfikatem.")?;
+    let store = guard.as_mut().ok_or("Zaloguj się na Apple ID w Ustawieniach.")?;
     let meta = session_meta()
         .lock()
         .await
         .clone()
         .ok_or("Brak danych sesji logowania. Zaloguj się ponownie w Ustawieniach.")?;
-    let data_dir = req.data_dir.unwrap_or(meta.data_dir);
-    let storage = FsStorage::new(data_dir);
+    let storage = FsStorage::new(meta.data_dir);
     let team = store.get_team().await.map_err(|e| e.to_string())?;
+    // Certyfikat unieważniamy wyłącznie po wyborze użytkownika; rezygnacja przerywa.
     let max_certs: MaxCertsBehavior<MaxCertsCallbackBox> =
         MaxCertsBehavior::Prompt(Box::new(|certs| {
             Box::pin(async move {
-                if let Some(serial) = choose_certificate(certs.clone()) {
-                    Ok(Some(serial))
-                } else if let Some(first) = certs.first().and_then(|c| c.serial_number.clone()) {
-                    Ok(Some(vec![first]))
-                } else {
-                    Ok(None)
-                }
+                Ok(tokio::task::block_in_place(|| choose_certificate(certs)))
             })
         }));
-    let cert_identity = CertificateIdentity::retrieve(
+    let identity = CertificateIdentity::retrieve(
         "ArivaStore",
         &meta.email,
         store.get_dev_session(),
@@ -528,30 +495,31 @@ async fn sign_guest_app(req: SignGuestAppRequest) -> Result<Value, String> {
     .map_err(|e| format!("Nie można pobrać certyfikatu podpisującego: {e}"))?;
 
     let password = "ariva";
-    let p12 = cert_identity
+    let p12 = identity
         .as_p12(password)
         .await
         .map_err(|e| format!("Błąd eksportu certyfikatu .p12: {e}"))?;
     let p12_hex: String = p12.iter().map(|b| format!("{b:02x}")).collect();
 
     Ok(json!({
-        "signed": true,
-        "app_path": req.app_path.to_string_lossy(),
         "team_id": team.team_id,
-        "serial": cert_identity.get_serial_number(),
         "p12_hex": p12_hex,
         "password": password,
     }))
 }
 
 /// # Safety
-/// `request` to poprawny napis C.
+/// `choose` musi być poprawną funkcją, a `ctx` żyć do końca wywołania.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn ariva_sign_guest_app(request: *const c_char) -> *mut c_char {
-    respond(
-        unsafe { parse::<SignGuestAppRequest>(request) }
-            .and_then(|req| runtime().block_on(sign_guest_app(req))),
-    )
+pub unsafe extern "C" fn ariva_export_certificate(choose: AskFn, ctx: *mut c_void) -> *mut c_char {
+    if let Ok(mut prompt) = certificate_prompt().lock() {
+        *prompt = Some((choose, Ctx(ctx)));
+    }
+    let response = respond(runtime().block_on(export_certificate()));
+    if let Ok(mut prompt) = certificate_prompt().lock() {
+        *prompt = None;
+    }
+    response
 }
 
 /// # Safety

@@ -130,6 +130,10 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                         EmptyView()
                 })
                 .hidden()
+
+                if #available(iOS 16.0, *) {
+                    ArivaLCPanel()
+                }
                 
                 LazyVStack {
                     ForEach(filteredApps, id: \.self) { app in
@@ -211,7 +215,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 }
             }
             
-            .navigationTitle("lc.appList.myApps".loc)
+            .navigationTitle("Aplikacje LC")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     if sharedModel.multiLCStatus != 2 {

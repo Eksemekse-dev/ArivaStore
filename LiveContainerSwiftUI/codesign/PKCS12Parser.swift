@@ -4,6 +4,7 @@
 //
 
 import CryptoKit
+import Darwin
 import Foundation
 import Security
 import SwiftASN1
@@ -52,10 +53,22 @@ final class PKCS12Parser: NSObject {
             try readBags(BER.parse(Array(bagData)), password: password, keys: &keys, certificates: &certificates)
         }
 
-        // Return the first certificate as identity or throw
-        if let cert = certificates.first {
-            if let identity = unsafeBitCast(cert, to: Optional<SecIdentity>.self) {
-                return identity
+        // SecIdentityCreate nie jest zadeklarowane w SDK, więc bierzemy je z Security przez dlsym.
+        // Certyfikat nie jest tożsamością: musi zostać połączony z pasującym kluczem prywatnym.
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "SecIdentityCreate") else {
+            throw PKCS12Error.noMatchingIdentity
+        }
+        typealias IdentityCreate = @convention(c) (CFAllocator?, SecCertificate, SecKey) -> Unmanaged<SecIdentity>?
+        let makeIdentity = unsafeBitCast(symbol, to: IdentityCreate.self)
+
+        for key in keys {
+            guard let publicKey = SecKeyCopyPublicKey(key),
+                  let keyData = SecKeyCopyExternalRepresentation(publicKey, nil) as Data? else { continue }
+            for certificate in certificates {
+                guard let certificateKey = SecCertificateCopyKey(certificate),
+                      SecKeyCopyExternalRepresentation(certificateKey, nil) as Data? == keyData,
+                      let identity = makeIdentity(nil, certificate, key) else { continue }
+                return identity.takeRetainedValue()
             }
         }
         throw PKCS12Error.noMatchingIdentity

@@ -1,0 +1,257 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Panel nad listą „Aplikacje LC”: ustawienia LiveContainer, podpis i wbudowany JIT.
+@available(iOS 16.0, *)
+struct ArivaLCPanel: View {
+    @EnvironmentObject var model: ArivaModel
+    @EnvironmentObject var sharedModel: SharedModel
+    @AppStorage("arivaBuiltInJIT") private var builtInJIT = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                sharedModel.selectedTab = .settings
+            } label: {
+                Label("Ustawienia LC", systemImage: "gearshape")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            if sharedModel.multiLCStatus != 2 {
+                Button {
+                    model.importCertificateFromAriva()
+                } label: {
+                    Label("Importuj podpis z ArivaStore", systemImage: "signature")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .disabled(model.busy != nil)
+                Text(LCSharedUtils.certificatePassword() == nil
+                     ? "Brak podpisu w LC. Od iOS 26 bez niego aplikacje się nie uruchomią."
+                     : "Podpis jest zaimportowany.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                HStack {
+                    Button("Tweaki") { sharedModel.selectedTab = .tweaks }
+                    Spacer()
+                    Button("Źródła LC") { sharedModel.selectedTab = .sources }
+                }
+            }
+
+            if #available(iOS 17.4, *) {
+                Toggle("JIT z ArivaStore przy uruchamianiu", isOn: $builtInJIT)
+                if builtInJIT {
+                    Text("Aplikacja otworzy się w oknie (wielozadaniowość), a wbudowany debugger podłączy się do niej. Potrzebny plik parowania i LocalDevVPN.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .buttonStyle(.borderless)
+        .padding()
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 14))
+        .padding(.horizontal)
+    }
+}
+
+@available(iOS 16.0, *)
+struct ArivaInstallView: View {
+    @EnvironmentObject var model: ArivaModel
+    @State private var importing = false
+    @State private var address = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Button { importing = true } label: {
+                        Label("Wybierz plik .ipa", systemImage: "doc.badge.plus")
+                    }
+                } header: {
+                    Text("Z pliku")
+                } footer: {
+                    Text("Po wybraniu zdecydujesz: Aplikacje LC albo ekran główny iPhone'a.")
+                }
+                Section("Z adresu") {
+                    TextField("https://…/aplikacja.ipa", text: $address)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                    Button("Pobierz i zainstaluj") { model.installURL(address) }
+                        .disabled(address.isEmpty)
+                }
+            }
+            .disabled(model.busy != nil)
+            .navigationTitle("Instaluj IPA")
+            .fileImporter(isPresented: $importing,
+                          allowedContentTypes: [UTType(filenameExtension: "ipa") ?? .data]) { result in
+                if case .success(let url) = result { model.installFile(url) }
+            }
+        }
+    }
+}
+
+@available(iOS 16.0, *)
+struct ArivaJITView: View {
+    @EnvironmentObject var model: ArivaModel
+    @EnvironmentObject var sharedModel: SharedModel
+    @ObservedObject private var sessions = ArivaJITSessions.shared
+    @AppStorage("arivaJITScript") private var script = "universal.js"
+    @AppStorage("arivaJITBundleID") private var bundleID = ""
+    @State private var imported = ArivaJITScript.imported
+    @State private var importing = false
+    @State private var importingScript = false
+    @State private var launchError: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    LabeledContent("Plik parowania", value: model.hasPairing ? "Wczytany" : "Brak")
+                    Button("Importuj plik parowania") {
+                        importingScript = false
+                        importing = true
+                    }
+                    Button("Przygotuj urządzenie") {
+                        sessions.start("Przygotowanie urządzenia", target: [:])
+                    }
+                    .disabled(!model.hasPairing || sessions.active > 0)
+                } header: {
+                    Text("Wbudowany debugger")
+                } footer: {
+                    Text("iOS 17.4+, włączony LocalDevVPN i plik RPPairing. Za pierwszym razem (i po restarcie telefonu) pobierany i montowany jest Developer Disk Image, więc przygotuj urządzenie przed uruchomieniem aplikacji.")
+                }
+
+                Section {
+                    Picker("Skrypt", selection: $script) {
+                        ForEach(ArivaJITScript.bundled + imported, id: \.self) { Text($0).tag($0) }
+                    }
+                    Button("Importuj skrypt .js") {
+                        importingScript = true
+                        importing = true
+                    }
+                } header: {
+                    Text("Skrypt JIT")
+                } footer: {
+                    Text("Skrypt działa na urządzeniach z TXM. Na pozostałych wystarcza samo podłączenie debuggera.")
+                }
+
+                Section {
+                    let apps = sharedModel.apps.filter { !$0.uiIsHidden && !$0.uiIsLocked }
+                    if apps.isEmpty {
+                        Text("Brak aplikacji. Zainstaluj je w „Instaluj IPA”.").foregroundStyle(.secondary)
+                    }
+                    ForEach(apps, id: \.self) { app in
+                        Button("\(app.appInfo.displayName() ?? "?") — uruchom z JIT") { launch(app) }
+                    }
+                } header: {
+                    Text("Aplikacje LC")
+                }
+
+                Section {
+                    ForEach(model.installed.filter { $0.bundleID != Bundle.main.bundleIdentifier }) { app in
+                        Button("\(app.name) — uruchom z JIT") { launch(bundleID: app.bundleID, name: app.name) }
+                    }
+                    TextField("albo bundle ID, np. com.firma.gra", text: $bundleID)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Button("Uruchom z JIT") {
+                        let value = bundleID.trimmingCharacters(in: .whitespaces)
+                        launch(bundleID: value, name: value)
+                    }
+                    .disabled(bundleID.isEmpty)
+                } header: {
+                    Text("Na iPhonie")
+                } footer: {
+                    Text("Tylko aplikacje podpisane certyfikatem deweloperskim (get-task-allow).")
+                }
+                .disabled(!model.hasPairing)
+
+                if !sessions.log.isEmpty {
+                    Section(sessions.active > 0 ? "Dziennik (trwa sesja)" : "Dziennik") {
+                        Text(sessions.log.suffix(60).joined(separator: "\n"))
+                            .font(.caption.monospaced())
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+            .navigationTitle("Aktywuj JIT")
+            .onAppear { imported = ArivaJITScript.imported }
+            .fileImporter(isPresented: $importing, allowedContentTypes: [.data, .javaScript]) { result in
+                guard case .success(let url) = result else { return }
+                if importingScript {
+                    importScript(url)
+                } else {
+                    model.importPairing(from: url)
+                }
+            }
+            .alert("ArivaStore", isPresented: Binding(
+                get: { launchError != nil },
+                set: { if !$0 { launchError = nil } })
+            ) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(launchError ?? "")
+            }
+        }
+    }
+
+    private func launch(_ app: LCAppModel) {
+        let chosen = ArivaJITScript.named(script)
+        Task {
+            do {
+                try await app.runApp(arivaScript: chosen)
+            } catch {
+                launchError = error.localizedDescription
+            }
+        }
+    }
+
+    private func launch(bundleID: String, name: String) {
+        sessions.start("JIT: \(name)", target: ["bundleID": bundleID], script: .named(script))
+    }
+
+    private func importScript(_ url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let name = url.lastPathComponent
+        guard name.lowercased().hasSuffix(".js"), !ArivaJITScript.bundled.contains(name) else {
+            launchError = "Wybierz plik .js o nazwie innej niż universal.js i legacy.js."
+            return
+        }
+        do {
+            let target = ArivaJITScript.folder.appendingPathComponent(name)
+            try Data(contentsOf: url).write(to: target, options: .atomic)
+            imported = ArivaJITScript.imported
+            script = name
+        } catch {
+            launchError = error.localizedDescription
+        }
+    }
+}
+
+/// Zakładka „Ariva”: aplikacje na iPhonie i ustawienia konta.
+@available(iOS 16.0, *)
+struct ArivaMoreView: View {
+    @State private var section = 0
+
+    var body: some View {
+        Group {
+            if section == 0 {
+                ArivaInstalledView()
+            } else {
+                ArivaSettingsView()
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            Picker("Sekcja", selection: $section) {
+                Text("Na iPhonie").tag(0)
+                Text("Ustawienia").tag(1)
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal)
+            .padding(.vertical, 6)
+            .background(.bar)
+        }
+    }
+}

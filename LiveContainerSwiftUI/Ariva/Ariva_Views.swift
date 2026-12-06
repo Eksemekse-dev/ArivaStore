@@ -7,13 +7,12 @@ struct ArivaStoreView: View {
     @EnvironmentObject var model: ArivaModel
     @State private var adding = false
     @State private var address = ""
-    @State private var importing = false
 
     var body: some View {
         NavigationStack {
             List {
                 if model.sources.isEmpty {
-                    Text("Dodaj źródło przyciskiem +, aby zobaczyć aplikacje lub zainstaluj plik .ipa.")
+                    Text("Dodaj źródło przyciskiem +, aby zobaczyć aplikacje lub zainstaluj plik w zakładce „Instaluj IPA”.")
                         .foregroundStyle(.secondary)
                 }
                 ForEach(model.sources, id: \.self) { url in
@@ -32,11 +31,10 @@ struct ArivaStoreView: View {
                 }
             }
             .navigationTitle("Sklep")
+            .task { await model.reload() }
             .refreshable { await model.reload() }
             .toolbar {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button { importing = true } label: { Image(systemName: "doc.badge.plus") }
-                        .accessibilityLabel("Zainstaluj z pliku IPA")
+                ToolbarItem(placement: .topBarTrailing) {
                     Button { adding = true } label: { Image(systemName: "plus") }
                         .accessibilityLabel("Dodaj źródło")
                 }
@@ -47,10 +45,6 @@ struct ArivaStoreView: View {
                     .autocorrectionDisabled()
                 Button("Dodaj") { model.addSource(address); address = "" }
                 Button("Anuluj", role: .cancel) {}
-            }
-            .fileImporter(isPresented: $importing,
-                          allowedContentTypes: [UTType(filenameExtension: "ipa") ?? .data]) { result in
-                if case .success(let url) = result { model.installFile(url) }
             }
         }
     }
@@ -119,7 +113,7 @@ struct ArivaTargetChoiceView: View {
             Form {
                 Section {
                     Picker("Miejsce instalacji", selection: $toLiveContainer) {
-                        Text("W LiveContainer").tag(true)
+                        Text("Aplikacje LC").tag(true)
                         Text("Na iPhonie").tag(false)
                     }
                     .pickerStyle(.segmented)
@@ -127,7 +121,7 @@ struct ArivaTargetChoiceView: View {
                     Text(choice.title)
                 } footer: {
                     Text(toLiveContainer
-                         ? "Aplikacja trafi do silnika LiveContainer w tej samej aplikacji. Nie zużywa limitu aplikacji Apple ID."
+                         ? "Aplikacja trafi do zakładki „Aplikacje LC”. Nie zużywa limitu aplikacji Apple ID."
                          : "Klasyczna instalacja na ekran główny iPhone'a przy użyciu certyfikatu Apple ID oraz LocalDevVPN.")
                 }
             }
@@ -160,7 +154,7 @@ struct ArivaInstalledView: View {
         NavigationStack {
             List {
                 if model.installed.isEmpty {
-                    Text("Nic tu jeszcze nie ma. Aplikacje zainstalowane w LiveContainer są w zakładce „Aplikacje”. Tutaj pojawiają się te zainstalowane na ekranie głównym iPhone'a.")
+                    Text("Nic tu jeszcze nie ma. Aplikacje zainstalowane w LiveContainer są w zakładce „Aplikacje LC”. Tutaj pojawiają się te zainstalowane na ekranie głównym iPhone'a.")
                         .foregroundStyle(.secondary)
                 }
 

@@ -10,5 +10,5 @@ void ariva_logout(void);
 char *ariva_check_device(const char *request);
 char *ariva_install(const char *request, ariva_progress_fn progress, ariva_ask_fn choose, void *ctx);
 char *ariva_unpack_ipa(const char *request);
-char *ariva_sign_guest_app(const char *request);
+char *ariva_export_certificate(ariva_ask_fn choose, void *ctx);
 void ariva_free(char *value);

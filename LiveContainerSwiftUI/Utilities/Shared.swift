@@ -310,6 +310,9 @@ public enum LCTabIdentifier: Hashable {
     case tweaks
     case settings
     case ariva
+    case install
+    case jit
+    case arivaMore
 }
 
 

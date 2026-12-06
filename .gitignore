@@ -12,3 +12,5 @@ app/Info.plist
 *.mobiledevicepairing
 *pairing*.plist
 *.p12
+jit/*.xcodeproj
+jit/*Info.plist

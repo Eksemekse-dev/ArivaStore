@@ -222,7 +222,7 @@ class LCAppModel: ObservableObject, Hashable {
     }
     
     // You should let LCAppModel.runApp to decide whether to run in multitask mode, but you may override the multitask parameter if necessary
-    func runApp(multitask: Bool? = nil, containerFolderName : String? = nil, bundleIdOverride : String? = nil, urlStr : String? = nil, forceJIT: Bool? = nil) async throws{
+    func runApp(multitask: Bool? = nil, containerFolderName : String? = nil, bundleIdOverride : String? = nil, urlStr : String? = nil, forceJIT: Bool? = nil, arivaScript: ArivaJITScript? = nil) async throws{
         if isAppRunning {
             return
         }
@@ -245,7 +245,17 @@ class LCAppModel: ObservableObject, Hashable {
         let currentDataFolder = containerFolderName ?? uiSelectedContainer?.folderName
         
         let classicMode = appInfo.defaultClassicMode
-        let multitask = classicMode == 0 ? (multitask ?? shouldLaunchInMultitaskMode) : false
+        var multitask = classicMode == 0 ? (multitask ?? shouldLaunchInMultitaskMode) : false
+
+        // Wbudowany debugger ArivaStore: cel musi być osobnym procesem, więc zawsze okno LiveProcess.
+        let arivaJIT = forceJIT != false && (arivaScript != nil || ArivaJITEngine.launchWithBuiltIn)
+        if arivaJIT {
+            try ArivaJITEngine.checkReady()
+            guard classicMode == 0 else {
+                throw "Wbudowany JIT nie działa w trybie klasycznym tej aplikacji."
+            }
+            multitask = true
+        }
         
         if MultitaskManager.isMultitasking() || multitask,
            let currentDataFolder {
@@ -348,6 +358,9 @@ class LCAppModel: ObservableObject, Hashable {
         if let forceJIT {
             jitNeeded = forceJIT
         }
+        if arivaJIT {
+            jitNeeded = true
+        }
 #if targetEnvironment(simulator)
         jitNeeded = false
 #endif
@@ -361,6 +374,17 @@ class LCAppModel: ObservableObject, Hashable {
                         }
                         guard let pidNumber = pidNumber else {
                             continuation.resume(throwing: "Failed to obtain PID from LiveProcess")
+                            return
+                        }
+                        if arivaJIT {
+                            // Skrypt wybrany w zakładce JIT, potem przypisany do aplikacji, potem domyślny.
+                            let assigned = self.jitLaunchScriptJs.flatMap { $0.isEmpty ? nil : ArivaJITScript.base64($0) }
+                            let script = arivaScript ?? assigned ?? ArivaJITScript.selected
+                            let name = self.appInfo.displayName() ?? "aplikacja"
+                            Task { @MainActor in
+                                ArivaJITSessions.shared.start("JIT: \(name)", target: ["pid": pidNumber.intValue], script: script)
+                                continuation.resume()
+                            }
                             return
                         }
                         Task {

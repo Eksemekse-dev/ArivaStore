@@ -25,7 +25,7 @@ final class ArivaModel: ObservableObject {
     @Published var pending: ArivaPendingInstall?
     @Published var hasPairing = FileManager.default.fileExists(atPath: ArivaPaths.pairing.path)
 
-    /// Ustawiane przez widok: przekazuje plik IPA do silnika LiveContainer (zakładka „Aplikacje”).
+    /// Ustawiane przez widok: przekazuje plik IPA do silnika LiveContainer (zakładka „Aplikacje LC”).
     var handoffToLiveContainer: ((URL) -> Void)?
 
     var sources: [URL] {
@@ -83,6 +83,48 @@ final class ArivaModel: ObservableObject {
             await ArivaCore.logout()
             ArivaKeychain.delete()
             self.teamID = nil
+        }
+    }
+
+    // MARK: Podpis dla LiveContainer
+
+    /// Ustawia w LiveContainer ten sam certyfikat, którym ArivaStore podpisuje aplikacje.
+    func importCertificateFromAriva() {
+        run("Pobieranie certyfikatu…") {
+            if self.teamID == nil {
+                guard let password = ArivaKeychain.load(), !self.email.isEmpty else {
+                    throw ArivaCoreError(message: "Najpierw zaloguj się na Apple ID: zakładka Ariva → Ustawienia.")
+                }
+                self.busy = "Logowanie…"
+                try await self.signIn(password: password)
+                self.busy = "Pobieranie certyfikatu…"
+            }
+            let certificate = try await ArivaCore.exportCertificate { choice in
+                Task { @MainActor in self.certificateChoice = choice }
+            }
+
+            var data = Data()
+            var index = certificate.p12_hex.startIndex
+            while index < certificate.p12_hex.endIndex {
+                let next = certificate.p12_hex.index(index, offsetBy: 2)
+                guard let byte = UInt8(certificate.p12_hex[index..<next], radix: 16) else {
+                    throw ArivaCoreError(message: "Uszkodzone dane certyfikatu.")
+                }
+                data.append(byte)
+                index = next
+            }
+
+            guard let team = LCUtils.getCertTeamId(withKeyData: data, password: certificate.password) else {
+                throw ArivaCoreError(message: "LiveContainer nie potrafi odczytać tego certyfikatu.")
+            }
+            guard team == LCSharedUtils.teamIdentifier() else {
+                throw ArivaCoreError(message: "Certyfikat należy do zespołu \(team), a ArivaStore jest podpisana innym. Zaloguj się tym Apple ID, którym ją zainstalowano.")
+            }
+            LCUtils.appGroupUserDefault.set(data, forKey: "LCCertificateData")
+            LCUtils.appGroupUserDefault.set(certificate.password, forKey: "LCCertificatePassword")
+            LCUtils.appGroupUserDefault.set(Date(), forKey: "LCCertificateUpdateDate")
+            UserDefaults.standard.set(LCSharedUtils.appGroupID(), forKey: "LCAppGroupID")
+            self.message = "Podpis zaimportowany do LiveContainer."
         }
     }
 
@@ -174,6 +216,24 @@ final class ArivaModel: ObservableObject {
                 title: app.name,
                 bundleID: app.bundleIdentifier
             )
+        }
+    }
+
+    func installURL(_ text: String) {
+        guard let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
+              url.scheme == "https" else {
+            message = "Adres musi zaczynać się od https://"
+            return
+        }
+        let title = url.deletingPathExtension().lastPathComponent
+        run("Pobieranie \(title)…") {
+            let (temp, response) = try await URLSession.shared.download(from: url)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+                throw ArivaCoreError(message: "Serwer nie zwrócił pliku.")
+            }
+            let ipa = UUID().uuidString + ".ipa"
+            try FileManager.default.moveItem(at: temp, to: ArivaPaths.ipas.appendingPathComponent(ipa))
+            self.targetChoice = ArivaPendingTargetChoice(ipa: ipa, title: title, bundleID: nil)
         }
     }
 
