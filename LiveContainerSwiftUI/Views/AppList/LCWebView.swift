@@ -365,7 +365,7 @@ private struct LCWebViewGlassBackground<S: Shape>: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
-            content.glassEffect(.regular, in: shape)
+            content.background(.regularMaterial, in: shape)
         } else {
             content.background(.regularMaterial, in: shape)
         }

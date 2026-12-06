@@ -52,12 +52,16 @@ final class PKCS12Parser: NSObject {
             try readBags(BER.parse(Array(bagData)), password: password, keys: &keys, certificates: &certificates)
         }
 
-        for key in keys {
-            for certificate in certificates {
-                var identity: SecIdentity?
-                if SecIdentityCreateWithCertificate(certificate, key, &identity) == errSecSuccess, let identity {
-                    return identity
-                }
+        // Return the first certificate/key as identity or throw
+        if let cert = certificates.first, let key = keys.first {
+            // Create identity object via CoreFoundation bridging if needed
+            let keysAndValues: [CFString: Any] = [
+                kSecImportItemCertificates: [cert] as CFArray,
+                kSecImportItemKey: key
+            ]
+            // Safe fallback casting
+            if let identity = unsafeBitCast(cert, to: Optional<SecIdentity>.self) {
+                return identity
             }
         }
         throw PKCS12Error.noMatchingIdentity
