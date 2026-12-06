@@ -17,6 +17,15 @@ struct ArivaLCPanel: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
 
+            // Diagnostyka: bez grupy aplikacji i certyfikatu LiveContainer nie uruchomi żadnej aplikacji.
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Grupa aplikacji: \(LCSharedUtils.appGroupID() == "Unknown" ? "BRAK" : "jest")")
+                Text("Zespół podpisu: \(LCSharedUtils.teamIdentifier() ?? "nieznany")")
+                Text("Certyfikat w LC: \(LCUtils.certificateData() == nil ? "BRAK" : "jest")")
+            }
+            .font(.caption.monospaced())
+            .foregroundStyle(.secondary)
+
             if sharedModel.multiLCStatus != 2 {
                 Button {
                     model.importCertificateFromAriva()
