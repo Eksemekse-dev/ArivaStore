@@ -169,7 +169,7 @@ struct ArivaInstalledView: View {
                             }
                         }
                         Spacer()
-                        Button("Odśwież") { model.refresh(app) }
+                        Button("Odśwież podpis") { model.refresh(app) }
                             .buttonStyle(.bordered)
                             .disabled(model.busy != nil)
                     }

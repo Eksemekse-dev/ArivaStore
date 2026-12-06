@@ -149,8 +149,25 @@ struct ArivaJITView: View {
                 }
 
                 Section {
-                    ForEach(model.installed.filter { $0.bundleID != Bundle.main.bundleIdentifier }) { app in
-                        Button("\(app.name) — uruchom z JIT") { launch(bundleID: app.bundleID, name: app.name) }
+                    Button {
+                        model.loadDeviceApps()
+                    } label: {
+                        Label("Wykryj aplikacje z iPhone'a", systemImage: "arrow.clockwise")
+                    }
+                    .disabled(model.busy != nil)
+                    ForEach(model.deviceApps.filter { $0.bundle_id != Bundle.main.bundleIdentifier }) { app in
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Text(app.name)
+                                Text(app.debuggable ? app.bundle_id : "\(app.bundle_id) (bez get-task-allow)")
+                                    .font(.caption)
+                                    .foregroundStyle(app.debuggable ? Color.secondary : Color.orange)
+                            }
+                            Spacer()
+                            Button("Aktywuj JIT") { launch(bundleID: app.bundle_id, name: app.name) }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(sessions.active > 0)
+                        }
                     }
                     TextField("albo bundle ID, np. com.firma.gra", text: $bundleID)
                         .textInputAutocapitalization(.never)
@@ -163,7 +180,7 @@ struct ArivaJITView: View {
                 } header: {
                     Text("Na iPhonie")
                 } footer: {
-                    Text("Tylko aplikacje podpisane certyfikatem deweloperskim (get-task-allow).")
+                    Text("JIT dostają tylko aplikacje podpisane certyfikatem deweloperskim (get-task-allow); pozostałe są oznaczone na pomarańczowo.")
                 }
                 .disabled(!model.hasPairing)
 

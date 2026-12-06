@@ -301,7 +301,7 @@ final class ArivaModel: ObservableObject {
 
     func refresh(_ app: ArivaInstalledApp) {
         run("Odświeżanie \(app.name)…") {
-            try await self.sideload(ipa: app.ipa, title: app.name, options: self.options(for: app))
+            try await self.sideload(ipa: app.ipa, title: app.name, options: self.options(for: app), refreshOnly: true)
         }
     }
 
@@ -311,12 +311,21 @@ final class ArivaModel: ObservableObject {
         guard !apps.isEmpty else { return }
         run("Odświeżanie…") {
             for app in apps {
-                try await self.sideload(ipa: app.ipa, title: app.name, options: self.options(for: app))
+                try await self.sideload(ipa: app.ipa, title: app.name, options: self.options(for: app), refreshOnly: true)
             }
         }
     }
 
-    private func sideload(ipa: String, title: String, options: ArivaInstallOptions) async throws {
+    /// Aplikacje z iPhone'a (do zakładki JIT).
+    @Published var deviceApps: [ArivaCore.DeviceApp] = []
+
+    func loadDeviceApps() {
+        run("Wczytywanie aplikacji z iPhone'a…") {
+            self.deviceApps = try await ArivaCore.listApps(try self.deviceRequest())
+        }
+    }
+
+    private func sideload(ipa: String, title: String, options: ArivaInstallOptions, refreshOnly: Bool = false) async throws {
         let file = ArivaPaths.ipas.appendingPathComponent(ipa)
         var keep = installed.contains { $0.ipa == ipa }
         defer { if !keep { ArivaPaths.remove(ipa: ipa) } }
@@ -329,7 +338,7 @@ final class ArivaModel: ObservableObject {
             try await signIn(password: password)
         }
 
-        busy = "Instalowanie \(title)…"
+        busy = refreshOnly ? "Odświeżanie \(title)…" : "Instalowanie \(title)…"
         progress = 0
         var request = try deviceRequest()
         request["ipa_path"] = file.path
@@ -346,11 +355,16 @@ final class ArivaModel: ObservableObject {
         UserDefaults.standard.set(Date(), forKey: "pendingDate")
         defer { UserDefaults.standard.removeObject(forKey: "pendingIPA") }
 
-        let result = try await ArivaCore.install(request, progress: { fraction in
+        let report: (Double) -> Void = { fraction in
             Task { @MainActor in self.progress = min(fraction, 1) }
-        }, choose: { choice in
+        }
+        let choose: (ArivaCertificateRequest) -> Void = { choice in
             Task { @MainActor in self.certificateChoice = choice }
-        })
+        }
+        // Odświeżenie instaluje tylko nowy profil: aplikacja nie jest instalowana ponownie.
+        let result = refreshOnly
+            ? try await ArivaCore.refresh(request, progress: report, choose: choose)
+            : try await ArivaCore.install(request, progress: report, choose: choose)
 
         let bundleID = result.bundle_id ?? ipa
         let record = ArivaInstalledApp(

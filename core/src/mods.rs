@@ -18,17 +18,11 @@ pub struct Mods {
     pub dylibs: Vec<PathBuf>,
 }
 
-impl Mods {
-    pub fn is_empty(&self) -> bool {
-        self.name.is_empty()
-            && self.bundle_id.is_empty()
-            && self.icon_files.is_empty()
-            && self.dylibs.is_empty()
-    }
-}
-
 /// Rozpakowuje IPA do `work`, nanosi zmiany i zwraca ścieżkę katalogu `.app`.
-pub fn prepare(ipa: &Path, work: &Path, mods: &Mods) -> Result<PathBuf, String> {
+///
+/// isideload zawsze dopisuje do bundle ID `.TEAMID`. Jeśli IPA już go ma (np. wyeksportowane
+/// z urządzenia), usuwamy dopisek, żeby aplikacja nie powstała obok jako `id.TEAM.TEAM`.
+pub fn prepare(ipa: &Path, work: &Path, mods: &Mods, team_id: &str) -> Result<PathBuf, String> {
     let _ = fs::remove_dir_all(work);
     let file = fs::File::open(ipa).map_err(|e| format!("Nie można otworzyć IPA: {e}"))?;
     zip::ZipArchive::new(file)
@@ -42,7 +36,26 @@ pub fn prepare(ipa: &Path, work: &Path, mods: &Mods) -> Result<PathBuf, String> 
         .find(|path| path.is_dir() && path.extension().is_some_and(|e| e == "app"))
         .ok_or("W IPA nie ma aplikacji")?;
     apply(&app, mods)?;
+    if mods.bundle_id.is_empty() {
+        strip_team_suffix(&app, team_id)?;
+    }
     Ok(app)
+}
+
+fn strip_team_suffix(app: &Path, team_id: &str) -> Result<(), String> {
+    let info_path = app.join("Info.plist");
+    let mut info = read_plist(&info_path)?;
+    let Some(old) = info.get("CFBundleIdentifier").and_then(Value::as_string) else {
+        return Ok(());
+    };
+    let suffix = format!(".{team_id}");
+    let Some(new) = old.strip_suffix(&suffix).filter(|n| n.contains('.')) else {
+        return Ok(());
+    };
+    let (old, new) = (old.to_string(), new.to_string());
+    rename_extensions(app, &old, &new)?;
+    info.insert("CFBundleIdentifier".into(), new.into());
+    write_plist(&info_path, info)
 }
 
 fn read_plist(path: &Path) -> Result<Dictionary, String> {
@@ -214,5 +227,30 @@ mod tests {
         let bad = Mods { bundle_id: "zły id".into(), ..Mods::default() };
         assert!(apply(&app, &bad).is_err());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn team_suffix_is_removed_once() {
+        let dir = std::env::temp_dir().join("ariva-suffix-test");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("PlugIns/W.appex")).unwrap();
+        write_plist(&dir.join("Info.plist"), plist_with("com.x.game.ABCDE12345")).unwrap();
+        write_plist(
+            &dir.join("PlugIns/W.appex/Info.plist"),
+            plist_with("com.x.game.ABCDE12345.widget"),
+        )
+        .unwrap();
+        strip_team_suffix(&dir, "ABCDE12345").unwrap();
+        let id = |p: &str| {
+            read_plist(&dir.join(p)).unwrap()["CFBundleIdentifier"]
+                .as_string()
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(id("Info.plist"), "com.x.game");
+        assert_eq!(id("PlugIns/W.appex/Info.plist"), "com.x.game.widget");
+        strip_team_suffix(&dir, "ABCDE12345").unwrap();
+        assert_eq!(id("Info.plist"), "com.x.game");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

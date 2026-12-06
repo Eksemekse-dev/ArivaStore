@@ -7,7 +7,8 @@
 use std::{future::Future, net::IpAddr, path::Path, time::Duration};
 
 use idevice::{
-    RsdService,
+    IdeviceService, RsdService,
+    services::{installation_proxy::InstallationProxyClient, misagent::MisagentClient},
     lockdown::LockdownClient,
     pairing_file::PairingFile,
     provider::TcpProvider,
@@ -170,5 +171,52 @@ impl Device {
             }
         }
         .map_err(|e| format!("Instalacja nieudana: {e}"))
+    }
+
+    /// Aplikacje zainstalowane przez użytkownika: (bundle id, plist z opisem).
+    pub async fn list_apps(&mut self) -> Result<Vec<(String, plist::Value)>, String> {
+        let apps = match self {
+            Device::Lockdown(provider) => {
+                let mut client = timed(
+                    "Usługa instalacji",
+                    InstallationProxyClient::connect(provider),
+                )
+                .await?;
+                timed("Lista aplikacji", client.get_apps(Some("User"), None)).await?
+            }
+            Device::Remote(adapter, handshake) => {
+                let mut client = timed(
+                    "Usługa instalacji przez RSD",
+                    InstallationProxyClient::connect_rsd(adapter, handshake),
+                )
+                .await?;
+                timed("Lista aplikacji", client.get_apps(Some("User"), None)).await?
+            }
+        };
+        Ok(apps.into_iter().collect())
+    }
+
+    /// Instaluje same profile (bez ponownej instalacji aplikacji): to jest odświeżenie.
+    pub async fn install_profiles(&mut self, profiles: Vec<Vec<u8>>) -> Result<(), String> {
+        match self {
+            Device::Lockdown(provider) => {
+                let mut client =
+                    timed("Usługa profili", MisagentClient::connect(provider)).await?;
+                for profile in profiles {
+                    timed("Instalacja profilu", client.install(profile)).await?;
+                }
+            }
+            Device::Remote(adapter, handshake) => {
+                let mut client = timed(
+                    "Usługa profili przez RSD",
+                    MisagentClient::connect_rsd(adapter, handshake),
+                )
+                .await?;
+                for profile in profiles {
+                    timed("Instalacja profilu", client.install(profile)).await?;
+                }
+            }
+        }
+        Ok(())
     }
 }

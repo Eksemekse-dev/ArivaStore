@@ -211,4 +211,38 @@ enum ArivaCore {
             }, context.toOpaque()))
         }
     }
+
+    static func refresh(_ request: [String: Any],
+                        progress: @escaping (Double) -> Void,
+                        choose: @escaping (ArivaCertificateRequest) -> Void) async throws -> Installed {
+        let body = try json(request)
+        return try await background {
+            let context = Unmanaged.passRetained(ArivaInstallContext(report: progress, choose: choose))
+            defer { context.release() }
+            return try decode(ariva_refresh(body, { ctx, fraction in
+                guard let ctx else { return }
+                Unmanaged<ArivaInstallContext>.fromOpaque(ctx).takeUnretainedValue().report(fraction)
+            }, { ctx, params in
+                guard let ctx, let params,
+                      let list = try? JSONDecoder().decode([ArivaCertificate].self, from: Data(String(cString: params).utf8))
+                else { return nil }
+                let request = ArivaCertificateRequest(certificates: list)
+                Unmanaged<ArivaInstallContext>.fromOpaque(ctx).takeUnretainedValue().choose(request)
+                return request.wait().map { strdup("\"\($0)\"") } ?? nil
+            }, context.toOpaque()))
+        }
+    }
+
+    struct DeviceApp: Decodable, Identifiable, Hashable {
+        var id: String { bundle_id }
+        let bundle_id: String
+        let name: String
+        let version: String?
+        let debuggable: Bool
+    }
+
+    static func listApps(_ request: [String: Any]) async throws -> [DeviceApp] {
+        let body = try json(request)
+        return try await background { try decode(ariva_list_apps(body)) }
+    }
 }

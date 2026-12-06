@@ -304,6 +304,43 @@ fn has_memory_limit(profile: &plist::Dictionary) -> bool {
         .unwrap_or(false)
 }
 
+/// Podpisuje IPA; gdy Apple odmówi limitu pamięci, podpisuje jeszcze raz bez niego.
+async fn sign_with_fallback<F, Fut>(
+    store: &mut Store,
+    team: &isideload::dev::teams::DeveloperTeam,
+    udid: &str,
+    req: &InstallRequest,
+    work: &Path,
+    report: Option<F>,
+) -> Result<(PathBuf, bool), String>
+where
+    F: Fn(f32) -> Fut + Clone,
+    Fut: std::future::Future<Output = ()>,
+{
+    let mut memory_limit = req.increased_memory_limit;
+    loop {
+        // Podpisywanie zmienia pliki w miejscu, więc każda próba zaczyna od IPA.
+        let source = mods::prepare(&req.ipa_path, work, &req.mods, &team.team_id)?;
+        let signed = store
+            .sign_app(
+                source,
+                Some(team.clone()),
+                memory_limit,
+                report.clone(),
+                None,
+                Some(udid),
+            )
+            .await;
+        match signed {
+            Ok((app, _)) => return Ok((app, memory_limit)),
+            Err(e) if memory_limit && e.to_string().contains("increased memory") => {
+                memory_limit = false;
+            }
+            Err(e) => return Err(format!("Podpisywanie nieudane: {e}")),
+        }
+    }
+}
+
 async fn install(req: InstallRequest, progress: ProgressFn, ctx: Ctx) -> Result<Value, String> {
     let mut guard = session().lock().await;
     let store = guard.as_mut().ok_or("Najpierw zaloguj się na Apple ID")?;
@@ -323,33 +360,7 @@ async fn install(req: InstallRequest, progress: ProgressFn, ctx: Ctx) -> Result<
 
     let report = move |p: f32| async move { progress(ctx.ptr(), 0.05 + f64::from(p) * 0.55) };
     let work = std::env::temp_dir().join("ariva-work");
-    let mut memory_limit = req.increased_memory_limit;
-    let app = loop {
-        // Podpisywanie zmienia pliki w miejscu, więc każda próba zaczyna od IPA.
-        let source = if req.mods.is_empty() {
-            req.ipa_path.clone()
-        } else {
-            mods::prepare(&req.ipa_path, &work, &req.mods)?
-        };
-        let signed = store
-            .sign_app(
-                source,
-                Some(team.clone()),
-                memory_limit,
-                Some(report),
-                None,
-                Some(&info.udid),
-            )
-            .await;
-        match signed {
-            Ok((app, _)) => break app,
-            // Gdy Apple odmówi limitu pamięci, instalujemy bez niego.
-            Err(e) if memory_limit && e.to_string().contains("increased memory") => {
-                memory_limit = false;
-            }
-            Err(e) => return Err(format!("Podpisywanie nieudane: {e}")),
-        }
-    };
+    let (app, _) = sign_with_fallback(store, &team, &info.udid, &req, &work, Some(report)).await?;
 
     let description = describe(&app);
     let result = device
@@ -399,6 +410,106 @@ pub unsafe extern "C" fn ariva_check_device(request: *const c_char) -> *mut c_ch
             Ok(json!({ "name": info.name, "udid": info.udid }))
         })
     }))
+}
+
+/// Odświeża aplikację: podpisuje ją tym samym certyfikatem i instaluje wyłącznie nowe profile.
+/// Aplikacja nie jest instalowana ponownie, więc zostają jej dane.
+async fn refresh(req: InstallRequest, progress: ProgressFn, ctx: Ctx) -> Result<Value, String> {
+    let mut guard = session().lock().await;
+    let store = guard.as_mut().ok_or("Najpierw zaloguj się na Apple ID")?;
+
+    let d = &req.device;
+    let mut device =
+        device::Device::connect(&d.pairing_path, &d.device_ip, d.rp_port, &d.fallback_ips).await?;
+    let info = device.info().await?;
+    progress(ctx.ptr(), 0.05);
+
+    let team = store.get_team().await.map_err(|e| e.to_string())?;
+    let report = move |p: f32| async move { progress(ctx.ptr(), 0.05 + f64::from(p) * 0.8) };
+    let work = std::env::temp_dir().join("ariva-work-refresh");
+    let (app, _) = sign_with_fallback(store, &team, &info.udid, &req, &work, Some(report)).await?;
+
+    let mut profiles = Vec::new();
+    let mut folders = vec![app.clone()];
+    for sub in ["PlugIns", "Extensions"] {
+        if let Ok(entries) = std::fs::read_dir(app.join(sub)) {
+            folders.extend(entries.filter_map(Result::ok).map(|e| e.path()));
+        }
+    }
+    for folder in folders {
+        if let Ok(bytes) = std::fs::read(folder.join("embedded.mobileprovision")) {
+            profiles.push(bytes);
+        }
+    }
+    let description = describe(&app);
+    let _ = std::fs::remove_dir_all(&app);
+    let _ = std::fs::remove_dir_all(&work);
+    if profiles.is_empty() {
+        return Err("Po podpisaniu nie znaleziono profilu aplikacji".into());
+    }
+    device.install_profiles(profiles).await?;
+    progress(ctx.ptr(), 1.0);
+    Ok(description)
+}
+
+/// # Safety
+/// Jak `ariva_install`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ariva_refresh(
+    request: *const c_char,
+    progress: ProgressFn,
+    choose: AskFn,
+    ctx: *mut c_void,
+) -> *mut c_char {
+    let ctx = Ctx(ctx);
+    if let Ok(mut prompt) = certificate_prompt().lock() {
+        *prompt = Some((choose, ctx));
+    }
+    let response = respond(
+        unsafe { parse(request) }
+            .and_then(|req| runtime().block_on(refresh(req, progress, ctx))),
+    );
+    if let Ok(mut prompt) = certificate_prompt().lock() {
+        *prompt = None;
+    }
+    response
+}
+
+/// Aplikacje z iPhone'a, które można debugować (mają `get-task-allow`).
+async fn list_apps(d: DeviceRequest) -> Result<Value, String> {
+    let mut device =
+        device::Device::connect(&d.pairing_path, &d.device_ip, d.rp_port, &d.fallback_ips).await?;
+    let mut apps = Vec::new();
+    for (bundle_id, value) in device.list_apps().await? {
+        let Some(info) = value.as_dictionary() else {
+            continue;
+        };
+        let text = |key: &str| info.get(key).and_then(plist::Value::as_string);
+        let debuggable = info
+            .get("Entitlements")
+            .and_then(plist::Value::as_dictionary)
+            .and_then(|e| e.get("get-task-allow"))
+            .and_then(plist::Value::as_boolean)
+            .unwrap_or(false);
+        apps.push(json!({
+            "bundle_id": bundle_id,
+            "name": text("CFBundleDisplayName").or_else(|| text("CFBundleName")).unwrap_or(&bundle_id),
+            "version": text("CFBundleShortVersionString"),
+            "debuggable": debuggable,
+        }));
+    }
+    apps.sort_by_key(|a| a["name"].as_str().unwrap_or_default().to_lowercase());
+    Ok(Value::Array(apps))
+}
+
+/// # Safety
+/// `request` to poprawny napis C.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ariva_list_apps(request: *const c_char) -> *mut c_char {
+    respond(
+        unsafe { parse::<DeviceRequest>(request) }
+            .and_then(|d| runtime().block_on(list_apps(d))),
+    )
 }
 
 /// # Safety
