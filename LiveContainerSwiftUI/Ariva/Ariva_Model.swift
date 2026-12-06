@@ -1,0 +1,346 @@
+import Darwin
+import SwiftUI
+import UIKit
+
+@MainActor
+final class ArivaModel: ObservableObject {
+    @AppStorage("email") var email = ""
+    @AppStorage("anisetteURL") var anisetteURL = ""
+    @AppStorage("clientInfo") var clientInfo = ""
+    @AppStorage("userAgent") var userAgent = ""
+    @AppStorage("deviceIP") var deviceIP = "10.7.0.1"
+    @AppStorage("rpPort") var rpPort = 49152
+    @AppStorage("sources") private var sourceList = ""
+    @AppStorage("increasedMemoryLimit") var increasedMemoryLimit = true
+
+    @Published var catalogs: [URL: ArivaSource] = [:]
+    @Published var installed: [ArivaInstalledApp] = []
+    @Published var teamID: String?
+    @Published var busy: String?
+    @Published var progress: Double?
+    @Published var message: String?
+    @Published var twoFactor: ArivaTwoFactorRequest?
+    @Published var certificateChoice: ArivaCertificateRequest?
+    @Published var targetChoice: ArivaPendingTargetChoice?
+    @Published var pending: ArivaPendingInstall?
+    @Published var hasPairing = FileManager.default.fileExists(atPath: ArivaPaths.pairing.path)
+
+    /// Ustawiane przez widok: przekazuje plik IPA do silnika LiveContainer (zakładka „Aplikacje”).
+    var handoffToLiveContainer: ((URL) -> Void)?
+
+    var sources: [URL] {
+        sourceList.split(separator: "\n").compactMap { URL(string: String($0)) }
+    }
+
+    init() {
+        if let data = try? Data(contentsOf: ArivaPaths.installed),
+           let apps = ArivaInstalledApp.loadAll(from: data) {
+            installed = apps
+        }
+        recoverSelfUpdate()
+    }
+
+    private func run(_ title: String, _ work: @escaping () async throws -> Void) {
+        guard busy == nil else { return }
+        busy = title
+        UIApplication.shared.isIdleTimerDisabled = true
+        let background = UIApplication.shared.beginBackgroundTask()
+        Task {
+            do { try await work() } catch { message = error.localizedDescription }
+            busy = nil
+            progress = nil
+            twoFactor = nil
+            certificateChoice = nil
+            UIApplication.shared.isIdleTimerDisabled = false
+            UIApplication.shared.endBackgroundTask(background)
+        }
+    }
+
+    // MARK: Konto
+
+    func login(password: String) {
+        run("Logowanie…") { try await self.signIn(password: password) }
+    }
+
+    private func signIn(password: String) async throws {
+        let request: [String: Any] = [
+            "data_dir": ArivaPaths.signing.path,
+            "email": email.trimmingCharacters(in: .whitespaces),
+            "password": password,
+            "anisette_url": anisetteURL.trimmingCharacters(in: .whitespaces),
+            "client_info": clientInfo,
+            "user_agent": userAgent,
+        ]
+        let team = try await ArivaCore.login(request) { challenge in
+            Task { @MainActor in self.twoFactor = challenge }
+        }
+        teamID = team.team_id
+        ArivaKeychain.save(password)
+    }
+
+    func logout() {
+        run("Wylogowywanie…") {
+            await ArivaCore.logout()
+            ArivaKeychain.delete()
+            self.teamID = nil
+        }
+    }
+
+    // MARK: Urządzenie
+
+    private func deviceRequest() throws -> [String: Any] {
+        guard hasPairing else { throw ArivaCoreError(message: "Zaimportuj plik parowania w Ustawieniach.") }
+        return [
+            "pairing_path": ArivaPaths.pairing.path,
+            "device_ip": deviceIP,
+            "rp_port": rpPort,
+            "fallback_ips": arivaWifiAddresses(),
+        ]
+    }
+
+    private func optionalDeviceRequest() -> [String: Any] {
+        var req: [String: Any] = [
+            "device_ip": deviceIP,
+            "rp_port": rpPort,
+            "fallback_ips": arivaWifiAddresses(),
+        ]
+        if hasPairing {
+            req["pairing_path"] = ArivaPaths.pairing.path
+        }
+        return req
+    }
+
+    func importPairing(from url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        do {
+            try Data(contentsOf: url).write(to: ArivaPaths.pairing, options: [.atomic, .completeFileProtection])
+            hasPairing = true
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+
+    func testDevice() {
+        run("Łączenie z urządzeniem…") {
+            let info = try await ArivaCore.checkDevice(try self.deviceRequest())
+            self.message = "Połączono: \(info.name)"
+        }
+    }
+
+    // MARK: Źródła
+
+    func addSource(_ text: String) {
+        guard let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
+              url.scheme == "https" else {
+            message = "Adres źródła musi zaczynać się od https://"
+            return
+        }
+        guard !sources.contains(url) else { return }
+        sourceList = (sources + [url]).map(\.absoluteString).joined(separator: "\n")
+        Task { await reload() }
+    }
+
+    func removeSource(_ url: URL) {
+        sourceList = sources.filter { $0 != url }.map(\.absoluteString).joined(separator: "\n")
+        catalogs[url] = nil
+    }
+
+    func reload() async {
+        for url in sources {
+            do {
+                let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+                let (data, _) = try await URLSession.shared.data(for: request)
+                catalogs[url] = try JSONDecoder().decode(ArivaSource.self, from: data)
+            } catch {
+                message = "Źródło \(url.host ?? url.absoluteString): \(error.localizedDescription)"
+            }
+        }
+    }
+
+    // MARK: Instalacja (LiveContainer lub iPhone)
+
+    func install(_ app: ArivaStoreApp) {
+        guard let url = app.latestURL, url.scheme == "https" else {
+            message = "Ta aplikacja nie ma adresu pobierania https."
+            return
+        }
+        run("Pobieranie \(app.name)…") {
+            let (temp, _) = try await URLSession.shared.download(from: url)
+            let ipa = UUID().uuidString + ".ipa"
+            try FileManager.default.moveItem(at: temp, to: ArivaPaths.ipas.appendingPathComponent(ipa))
+            self.targetChoice = ArivaPendingTargetChoice(
+                ipa: ipa,
+                title: app.name,
+                bundleID: app.bundleIdentifier
+            )
+        }
+    }
+
+    func installFile(_ url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let ipa = UUID().uuidString + ".ipa"
+        do {
+            try FileManager.default.copyItem(at: url, to: ArivaPaths.ipas.appendingPathComponent(ipa))
+            targetChoice = ArivaPendingTargetChoice(
+                ipa: ipa,
+                title: url.deletingPathExtension().lastPathComponent,
+                bundleID: nil
+            )
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+
+    func cancelTargetChoice(_ choice: ArivaPendingTargetChoice) {
+        ArivaPaths.remove(ipa: choice.ipa)
+        targetChoice = nil
+    }
+
+    func chooseIphoneInstall(_ choice: ArivaPendingTargetChoice) {
+        targetChoice = nil
+        pending = ArivaPendingInstall(ipa: choice.ipa, title: choice.title)
+    }
+
+    /// Przekazuje pobrany plik IPA do silnika LiveContainer, który sam go rozpakuje,
+    /// podpisze i zainstaluje (zakładka „Aplikacje”).
+    func installInLiveContainer(_ choice: ArivaPendingTargetChoice) {
+        targetChoice = nil
+        let source = ArivaPaths.ipas.appendingPathComponent(choice.ipa)
+        // LiveContainer usuwa plik po instalacji, więc dajemy mu osobną kopię.
+        let handoff = FileManager.default.temporaryDirectory
+            .appendingPathComponent(choice.title.replacingOccurrences(of: "/", with: "-") + "-" + String(UUID().uuidString.prefix(8)) + ".ipa")
+        do {
+            try FileManager.default.copyItem(at: source, to: handoff)
+            ArivaPaths.remove(ipa: choice.ipa)
+            guard let handoffToLiveContainer else {
+                throw ArivaCoreError(message: "Silnik LiveContainer nie jest gotowy.")
+            }
+            handoffToLiveContainer(handoff)
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+
+    func cancel(_ item: ArivaPendingInstall) {
+        ArivaPaths.remove(ipa: item.ipa)
+        pending = nil
+    }
+
+    func confirm(_ item: ArivaPendingInstall, options: ArivaInstallOptions) {
+        pending = nil
+        run("Instalowanie \(item.title)…") {
+            try await self.sideload(ipa: item.ipa, title: item.title, options: options)
+        }
+    }
+
+    private func options(for app: ArivaInstalledApp) -> ArivaInstallOptions {
+        app.options ?? ArivaInstallOptions(increasedMemoryLimit: increasedMemoryLimit)
+    }
+
+    func refresh(_ app: ArivaInstalledApp) {
+        run("Odświeżanie \(app.name)…") {
+            try await self.sideload(ipa: app.ipa, title: app.name, options: self.options(for: app))
+        }
+    }
+
+    func refreshAll() {
+        let own = Bundle.main.bundleIdentifier
+        let apps = installed.filter { $0.bundleID != own } + installed.filter { $0.bundleID == own }
+        guard !apps.isEmpty else { return }
+        run("Odświeżanie…") {
+            for app in apps {
+                try await self.sideload(ipa: app.ipa, title: app.name, options: self.options(for: app))
+            }
+        }
+    }
+
+    private func sideload(ipa: String, title: String, options: ArivaInstallOptions) async throws {
+        let file = ArivaPaths.ipas.appendingPathComponent(ipa)
+        var keep = installed.contains { $0.ipa == ipa }
+        defer { if !keep { ArivaPaths.remove(ipa: ipa) } }
+
+        if teamID == nil {
+            guard let password = ArivaKeychain.load(), !email.isEmpty else {
+                throw ArivaCoreError(message: "Zaloguj się na Apple ID w Ustawieniach.")
+            }
+            busy = "Logowanie…"
+            try await signIn(password: password)
+        }
+
+        busy = "Instalowanie \(title)…"
+        progress = 0
+        var request = try deviceRequest()
+        request["ipa_path"] = file.path
+        request["increased_memory_limit"] = options.increasedMemoryLimit
+        let mods = ArivaPaths.mods(ipa)
+        request["mods"] = [
+            "name": options.name,
+            "bundle_id": options.bundleID,
+            "icon_files": options.hasIcon ? arivaIconSizes.map { mods.appendingPathComponent($0.name).path } : [],
+            "dylibs": options.dylibs.map { mods.appendingPathComponent($0).path },
+        ] as [String: Any]
+
+        UserDefaults.standard.set(ipa, forKey: "pendingIPA")
+        UserDefaults.standard.set(Date(), forKey: "pendingDate")
+        defer { UserDefaults.standard.removeObject(forKey: "pendingIPA") }
+
+        let result = try await ArivaCore.install(request, progress: { fraction in
+            Task { @MainActor in self.progress = min(fraction, 1) }
+        }, choose: { choice in
+            Task { @MainActor in self.certificateChoice = choice }
+        })
+
+        let bundleID = result.bundle_id ?? ipa
+        let record = ArivaInstalledApp(
+            bundleID: bundleID,
+            name: result.name ?? title,
+            version: result.version,
+            expires: result.expires.flatMap { ISO8601DateFormatter().date(from: $0) },
+            ipa: ipa,
+            options: options,
+            urlScheme: result.url_scheme
+        )
+        keep = true
+        try save(record)
+        if options.increasedMemoryLimit && result.memory_limit != true {
+            message = "Zainstalowano, ale Apple nie przyznało zwiększonego limitu pamięci."
+        }
+    }
+
+    private func save(_ record: ArivaInstalledApp) throws {
+        let id = record.id
+        let ipa = record.ipa
+        if let old = installed.first(where: { $0.id == id }), old.ipa != ipa {
+            ArivaPaths.remove(ipa: old.ipa)
+        }
+        installed.removeAll { $0.id == id }
+        installed.append(record)
+        try JSONEncoder().encode(installed).write(to: ArivaPaths.installed, options: .atomic)
+        arivaScheduleExpiryReminder(for: record)
+    }
+
+    private func recoverSelfUpdate() {
+        let defaults = UserDefaults.standard
+        defer { defaults.removeObject(forKey: "pendingIPA") }
+        guard let ipa = defaults.string(forKey: "pendingIPA"),
+              let started = defaults.object(forKey: "pendingDate") as? Date,
+              let bundleID = Bundle.main.bundleIdentifier,
+              let profile = arivaOwnProfile(),
+              let created = profile["CreationDate"] as? Date,
+              created > started.addingTimeInterval(-300) else { return }
+        try? save(ArivaInstalledApp(
+            bundleID: bundleID,
+            name: "ArivaStore",
+            version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
+            expires: profile["ExpirationDate"] as? Date,
+            ipa: ipa))
+    }
+
+    func forget(_ app: ArivaInstalledApp) {
+        ArivaPaths.remove(ipa: app.ipa)
+        installed.removeAll { $0.id == app.id }
+        try? JSONEncoder().encode(installed).write(to: ArivaPaths.installed, options: .atomic)
+    }
+}
