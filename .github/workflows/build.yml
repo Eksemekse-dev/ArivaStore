@@ -9,6 +9,7 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+      - run: chmod +x ./scripts/*.sh
       - run: brew install xcodegen
       - run: cargo test --manifest-path core/Cargo.toml --locked
       - run: ./scripts/build-ipa.sh
