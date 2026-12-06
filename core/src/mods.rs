@@ -22,7 +22,7 @@ pub struct Mods {
 ///
 /// isideload zawsze dopisuje do bundle ID `.TEAMID`. Jeśli IPA już go ma (np. wyeksportowane
 /// z urządzenia), usuwamy dopisek, żeby aplikacja nie powstała obok jako `id.TEAM.TEAM`.
-pub fn prepare(ipa: &Path, work: &Path, mods: &Mods, team_id: &str) -> Result<PathBuf, String> {
+pub fn prepare(ipa: &Path, work: &Path, mods: &Mods) -> Result<PathBuf, String> {
     let _ = fs::remove_dir_all(work);
     if ipa.is_dir() {
         // Zainstalowana aplikacja (np. sam ArivaStore): kopiujemy ją jak rozpakowane IPA.
@@ -30,7 +30,7 @@ pub fn prepare(ipa: &Path, work: &Path, mods: &Mods, team_id: &str) -> Result<Pa
         copy_dir(ipa, &target)?;
         apply(&target, mods)?;
         if mods.bundle_id.is_empty() {
-            strip_team_suffix(&target, team_id)?;
+            strip_team_suffix(&target)?;
         }
         return Ok(target);
     }
@@ -47,7 +47,7 @@ pub fn prepare(ipa: &Path, work: &Path, mods: &Mods, team_id: &str) -> Result<Pa
         .ok_or("W IPA nie ma aplikacji")?;
     apply(&app, mods)?;
     if mods.bundle_id.is_empty() {
-        strip_team_suffix(&app, team_id)?;
+        strip_team_suffix(&app)?;
     }
     Ok(app)
 }
@@ -69,16 +69,34 @@ fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn strip_team_suffix(app: &Path, team_id: &str) -> Result<(), String> {
+/// Odcina z końca bundle ID sufiks wyglądający na Team ID (10 znaków A-Z/0-9 z cyfrą).
+/// Dzięki temu aplikacja podpisana kiedyś innym kontem (albo wyciągnięta z iPhone'a) nie dostaje
+/// drugiego sufiksu i ma to samo ID co jej poprzednia wersja, więc instalacja ją zastępuje.
+pub fn without_team_suffix(id: &str) -> &str {
+    let mut id = id;
+    while let Some((rest, last)) = id.rsplit_once('.') {
+        let team_like = last.len() == 10
+            && last.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+            && last.bytes().any(|b| b.is_ascii_digit());
+        if team_like && rest.contains('.') {
+            id = rest;
+        } else {
+            break;
+        }
+    }
+    id
+}
+
+fn strip_team_suffix(app: &Path) -> Result<(), String> {
     let info_path = app.join("Info.plist");
     let mut info = read_plist(&info_path)?;
     let Some(old) = info.get("CFBundleIdentifier").and_then(Value::as_string) else {
         return Ok(());
     };
-    let suffix = format!(".{team_id}");
-    let Some(new) = old.strip_suffix(&suffix).filter(|n| n.contains('.')) else {
+    let new = without_team_suffix(old);
+    if new == old {
         return Ok(());
-    };
+    }
     let (old, new) = (old.to_string(), new.to_string());
     rename_extensions(app, &old, &new)?;
     info.insert("CFBundleIdentifier".into(), new.into());
@@ -267,7 +285,7 @@ mod tests {
             plist_with("com.x.game.ABCDE12345.widget"),
         )
         .unwrap();
-        strip_team_suffix(&dir, "ABCDE12345").unwrap();
+        strip_team_suffix(&dir).unwrap();
         let id = |p: &str| {
             read_plist(&dir.join(p)).unwrap()["CFBundleIdentifier"]
                 .as_string()
@@ -276,8 +294,10 @@ mod tests {
         };
         assert_eq!(id("Info.plist"), "com.x.game");
         assert_eq!(id("PlugIns/W.appex/Info.plist"), "com.x.game.widget");
-        strip_team_suffix(&dir, "ABCDE12345").unwrap();
+        strip_team_suffix(&dir).unwrap();
         assert_eq!(id("Info.plist"), "com.x.game");
+        assert_eq!(without_team_suffix("com.x.game.ABCDE12345.GTP6P7359F"), "com.x.game");
+        assert_eq!(without_team_suffix("com.x.PLAYGROUND"), "com.x.PLAYGROUND");
         let _ = fs::remove_dir_all(&dir);
     }
 }

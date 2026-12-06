@@ -196,6 +196,29 @@ impl Device {
         Ok(apps.into_iter().collect())
     }
 
+    /// Odinstalowuje aplikację (razem z jej danymi).
+    pub async fn uninstall(&mut self, bundle_id: &str) -> Result<(), String> {
+        match self {
+            Device::Lockdown(provider) => {
+                let mut client = timed(
+                    "Usługa instalacji",
+                    InstallationProxyClient::connect(provider),
+                )
+                .await?;
+                client.uninstall(bundle_id, None).await
+            }
+            Device::Remote(adapter, handshake) => {
+                let mut client = timed(
+                    "Usługa instalacji przez RSD",
+                    InstallationProxyClient::connect_rsd(adapter, handshake),
+                )
+                .await?;
+                client.uninstall(bundle_id, None).await
+            }
+        }
+        .map_err(|e| format!("Odinstalowanie starej wersji nieudane: {e}"))
+    }
+
     /// Instaluje same profile (bez ponownej instalacji aplikacji): to jest odświeżenie.
     pub async fn install_profiles(&mut self, profiles: Vec<Vec<u8>>) -> Result<(), String> {
         match self {

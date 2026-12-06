@@ -323,7 +323,7 @@ where
     let mut memory_limit = req.increased_memory_limit;
     loop {
         // Podpisywanie zmienia pliki w miejscu, więc każda próba zaczyna od IPA.
-        let source = mods::prepare(&req.ipa_path, work, &req.mods, &team.team_id)?;
+        let source = mods::prepare(&req.ipa_path, work, &req.mods)?;
         let signed = store
             .sign_app(
                 source,
@@ -372,6 +372,19 @@ async fn install(req: InstallRequest, progress: ProgressFn, ctx: Ctx) -> Result<
             .map(|i| i.certificate.tbs_certificate.serial_number.to_string())
             .unwrap_or_default()
     );
+    // Stara kopia z innym ID (np. podpisana innym kontem) nie zostanie zastąpiona i zajęłaby
+    // kolejny z 3 slotów darmowego konta. Usuwamy ją, żeby nowa wersja stanęła na jej miejscu.
+    let new_id = description["bundle_id"].as_str().unwrap_or_default().to_string();
+    let base = mods::without_team_suffix(&new_id).to_string();
+    // Przy przepisywaniu samego ArivaStore (katalog) niczego nie usuwamy: to działająca aplikacja.
+    if !base.is_empty() && !req.ipa_path.is_dir() {
+        let apps = device.list_apps().await.unwrap_or_default();
+        for (id, _) in apps {
+            if id != new_id && mods::without_team_suffix(&id) == base {
+                device.uninstall(&id).await?;
+            }
+        }
+    }
     let result = device
         .install(&app, move |percent| {
             progress(ctx.ptr(), 0.6 + percent as f64 * 0.004)
