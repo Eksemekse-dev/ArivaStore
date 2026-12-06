@@ -52,14 +52,8 @@ final class PKCS12Parser: NSObject {
             try readBags(BER.parse(Array(bagData)), password: password, keys: &keys, certificates: &certificates)
         }
 
-        // Return the first certificate/key as identity or throw
-        if let cert = certificates.first, let key = keys.first {
-            // Create identity object via CoreFoundation bridging if needed
-            let keysAndValues: [CFString: Any] = [
-                kSecImportItemCertificates: [cert] as CFArray,
-                kSecImportItemKey: key
-            ]
-            // Safe fallback casting
+        // Return the first certificate as identity or throw
+        if let cert = certificates.first {
             if let identity = unsafeBitCast(cert, to: Optional<SecIdentity>.self) {
                 return identity
             }
