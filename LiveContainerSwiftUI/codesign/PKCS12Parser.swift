@@ -54,7 +54,8 @@ final class PKCS12Parser: NSObject {
 
         for key in keys {
             for certificate in certificates {
-                if let identity = SecIdentityCreate(nil, certificate, key) {
+                var identity: SecIdentity?
+                if SecIdentityCreateWithCertificate(certificate, key, &identity) == errSecSuccess, let identity {
                     return identity
                 }
             }
