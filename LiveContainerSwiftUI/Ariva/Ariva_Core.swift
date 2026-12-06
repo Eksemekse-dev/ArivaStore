@@ -108,6 +108,8 @@ enum ArivaCore {
         let expires: String?
         let memory_limit: Bool?
         let url_scheme: String?
+        let cert: String?
+        let reinstalled: Bool?
     }
 
     struct UnpackedApp: Decodable {

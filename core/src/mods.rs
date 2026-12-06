@@ -24,6 +24,16 @@ pub struct Mods {
 /// z urządzenia), usuwamy dopisek, żeby aplikacja nie powstała obok jako `id.TEAM.TEAM`.
 pub fn prepare(ipa: &Path, work: &Path, mods: &Mods, team_id: &str) -> Result<PathBuf, String> {
     let _ = fs::remove_dir_all(work);
+    if ipa.is_dir() {
+        // Zainstalowana aplikacja (np. sam ArivaStore): kopiujemy ją jak rozpakowane IPA.
+        let target = work.join("Payload").join(ipa.file_name().ok_or("Błędna ścieżka aplikacji")?);
+        copy_dir(ipa, &target)?;
+        apply(&target, mods)?;
+        if mods.bundle_id.is_empty() {
+            strip_team_suffix(&target, team_id)?;
+        }
+        return Ok(target);
+    }
     let file = fs::File::open(ipa).map_err(|e| format!("Nie można otworzyć IPA: {e}"))?;
     zip::ZipArchive::new(file)
         .and_then(|mut archive| archive.extract(work))
@@ -40,6 +50,23 @@ pub fn prepare(ipa: &Path, work: &Path, mods: &Mods, team_id: &str) -> Result<Pa
         strip_team_suffix(&app, team_id)?;
     }
     Ok(app)
+}
+
+fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
+    fs::create_dir_all(to).map_err(|e| e.to_string())?;
+    for entry in fs::read_dir(from).map_err(|e| e.to_string())?.filter_map(Result::ok) {
+        let target = to.join(entry.file_name());
+        let kind = entry.file_type().map_err(|e| e.to_string())?;
+        if kind.is_dir() {
+            copy_dir(&entry.path(), &target)?;
+        } else if kind.is_symlink() {
+            let link = fs::read_link(entry.path()).map_err(|e| e.to_string())?;
+            std::os::unix::fs::symlink(link, &target).map_err(|e| e.to_string())?;
+        } else {
+            fs::copy(entry.path(), &target).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
 }
 
 fn strip_team_suffix(app: &Path, team_id: &str) -> Result<(), String> {

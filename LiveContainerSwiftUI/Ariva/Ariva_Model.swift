@@ -316,6 +316,17 @@ final class ArivaModel: ObservableObject {
         }
     }
 
+    /// Podpisuje ArivaStore ponownie bieżącym certyfikatem i instaluje ją od nowa.
+    /// Naprawia sytuację, gdy certyfikat zaimportowany do LC nie pasuje do profilu aplikacji.
+    func reinstallSelf() {
+        let name = "ArivaStore"
+        let options = installed.first { $0.bundleID == Bundle.main.bundleIdentifier }?.options
+            ?? ArivaInstallOptions(increasedMemoryLimit: increasedMemoryLimit)
+        run("Podpisywanie \(name) od nowa…") {
+            try await self.sideload(ipa: "self", title: name, options: options)
+        }
+    }
+
     /// Aplikacje z iPhone'a (do zakładki JIT).
     @Published var deviceApps: [ArivaCore.DeviceApp] = []
 
@@ -326,8 +337,9 @@ final class ArivaModel: ObservableObject {
     }
 
     private func sideload(ipa: String, title: String, options: ArivaInstallOptions, refreshOnly: Bool = false) async throws {
-        let file = ArivaPaths.ipas.appendingPathComponent(ipa)
-        var keep = installed.contains { $0.ipa == ipa }
+        // "self": podpisujemy ponownie zainstalowaną ArivaStore (folder .app zamiast IPA).
+        let file = ipa == "self" ? Bundle.main.bundleURL : ArivaPaths.ipas.appendingPathComponent(ipa)
+        var keep = ipa == "self" || installed.contains { $0.ipa == ipa }
         defer { if !keep { ArivaPaths.remove(ipa: ipa) } }
 
         if teamID == nil {
@@ -343,6 +355,7 @@ final class ArivaModel: ObservableObject {
         var request = try deviceRequest()
         request["ipa_path"] = file.path
         request["increased_memory_limit"] = options.increasedMemoryLimit
+        if let cert = installed.first(where: { $0.ipa == ipa })?.cert { request["expected_cert"] = cert }
         let mods = ArivaPaths.mods(ipa)
         request["mods"] = [
             "name": options.name,
@@ -374,7 +387,8 @@ final class ArivaModel: ObservableObject {
             expires: result.expires.flatMap { ISO8601DateFormatter().date(from: $0) },
             ipa: ipa,
             options: options,
-            urlScheme: result.url_scheme
+            urlScheme: result.url_scheme,
+            cert: result.cert
         )
         keep = true
         try save(record)

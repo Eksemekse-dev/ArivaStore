@@ -34,6 +34,16 @@ struct ArivaLCPanel: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .disabled(model.busy != nil)
+                Button {
+                    model.reinstallSelf()
+                } label: {
+                    Label("Podpisz ArivaStore od nowa (naprawa)", systemImage: "wrench.and.screwdriver")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .disabled(model.busy != nil)
+                Text("Gdy test JIT-Less pisze o błędzie certyfikatu: najpierw zaimportuj podpis, potem podpisz ArivaStore od nowa. Aplikacja się zrestartuje.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 Text(LCSharedUtils.certificatePassword() == nil
                      ? "Brak podpisu w LC. Od iOS 26 bez niego aplikacje się nie uruchomią."
                      : "Podpis jest zaimportowany.")

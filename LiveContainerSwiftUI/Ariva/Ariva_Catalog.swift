@@ -62,6 +62,8 @@ struct ArivaInstalledApp: Codable, Identifiable {
     var ipa: String
     var options: ArivaInstallOptions?
     var urlScheme: String?
+    /// Numer seryjny certyfikatu użytego przy ostatnim podpisaniu.
+    var cert: String?
 }
 
 extension ArivaInstalledApp {

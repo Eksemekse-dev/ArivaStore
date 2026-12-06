@@ -84,6 +84,9 @@ struct InstallRequest {
     mods: mods::Mods,
     #[serde(default)]
     increased_memory_limit: bool,
+    /// Numer seryjny certyfikatu, którym aplikacja była podpisana przy instalacji.
+    #[serde(default)]
+    expected_cert: Option<String>,
     #[serde(flatten)]
     device: DeviceRequest,
 }
@@ -362,7 +365,13 @@ async fn install(req: InstallRequest, progress: ProgressFn, ctx: Ctx) -> Result<
     let work = std::env::temp_dir().join("ariva-work");
     let (app, _) = sign_with_fallback(store, &team, &info.udid, &req, &work, Some(report)).await?;
 
-    let description = describe(&app);
+    let mut description = describe(&app);
+    description["cert"] = json!(
+        current_identity(store, &team)
+            .await
+            .map(|i| i.certificate.tbs_certificate.serial_number.to_string())
+            .unwrap_or_default()
+    );
     let result = device
         .install(&app, move |percent| {
             progress(ctx.ptr(), 0.6 + percent as f64 * 0.004)
@@ -441,14 +450,31 @@ async fn refresh(req: InstallRequest, progress: ProgressFn, ctx: Ctx) -> Result<
             profiles.push(bytes);
         }
     }
-    let description = describe(&app);
+    let mut description = describe(&app);
+    let cert = current_identity(store, &team)
+        .await
+        .map(|i| i.certificate.tbs_certificate.serial_number.to_string())
+        .unwrap_or_default();
+    // Sam profil wystarcza tylko wtedy, gdy certyfikat się nie zmienił. W przeciwnym razie
+    // stary podpis aplikacji nie pasowałby do nowego profilu, więc instalujemy ją od nowa.
+    let same_cert = req.expected_cert.as_deref() == Some(cert.as_str()) && !cert.is_empty();
+    let result = if same_cert {
+        if profiles.is_empty() {
+            Err("Po podpisaniu nie znaleziono profilu aplikacji".to_string())
+        } else {
+            device.install_profiles(profiles).await
+        }
+    } else {
+        device
+            .install(&app, move |percent| progress(ctx.ptr(), 0.85 + percent as f64 * 0.0015))
+            .await
+    };
     let _ = std::fs::remove_dir_all(&app);
     let _ = std::fs::remove_dir_all(&work);
-    if profiles.is_empty() {
-        return Err("Po podpisaniu nie znaleziono profilu aplikacji".into());
-    }
-    device.install_profiles(profiles).await?;
+    result?;
     progress(ctx.ptr(), 1.0);
+    description["cert"] = json!(cert);
+    description["reinstalled"] = json!(!same_cert);
     Ok(description)
 }
 
@@ -576,34 +602,38 @@ fn unpack_ipa(req: UnpackRequest) -> Result<Value, String> {
     }))
 }
 
-/// Certyfikat ArivaStore (z kluczem) jako .p12 dla silnika LiveContainer.
-async fn export_certificate() -> Result<Value, String> {
-    let mut guard = session().lock().await;
-    let store = guard.as_mut().ok_or("Zaloguj się na Apple ID w Ustawieniach.")?;
+/// Certyfikat podpisujący tej sesji (ten sam, którego używa `sign_app`).
+async fn current_identity(store: &mut Store, team: &isideload::dev::teams::DeveloperTeam) -> Result<CertificateIdentity, String> {
     let meta = session_meta()
         .lock()
         .await
         .clone()
         .ok_or("Brak danych sesji logowania. Zaloguj się ponownie w Ustawieniach.")?;
     let storage = FsStorage::new(meta.data_dir);
-    let team = store.get_team().await.map_err(|e| e.to_string())?;
-    // Certyfikat unieważniamy wyłącznie po wyborze użytkownika; rezygnacja przerywa.
     let max_certs: MaxCertsBehavior<MaxCertsCallbackBox> =
         MaxCertsBehavior::Prompt(Box::new(|certs| {
             Box::pin(async move {
                 Ok(tokio::task::block_in_place(|| choose_certificate(certs)))
             })
         }));
-    let identity = CertificateIdentity::retrieve(
+    CertificateIdentity::retrieve(
         "ArivaStore",
         &meta.email,
         store.get_dev_session(),
-        &team,
+        team,
         &storage,
         &max_certs,
     )
     .await
-    .map_err(|e| format!("Nie można pobrać certyfikatu podpisującego: {e}"))?;
+    .map_err(|e| format!("Nie można pobrać certyfikatu podpisującego: {e}"))
+}
+
+/// Certyfikat ArivaStore (z kluczem) jako .p12 dla silnika LiveContainer.
+async fn export_certificate() -> Result<Value, String> {
+    let mut guard = session().lock().await;
+    let store = guard.as_mut().ok_or("Zaloguj się na Apple ID w Ustawieniach.")?;
+    let team = store.get_team().await.map_err(|e| e.to_string())?;
+    let identity = current_identity(store, &team).await?;
 
     let password = "ariva";
     let p12 = identity
