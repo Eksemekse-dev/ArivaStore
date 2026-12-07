@@ -256,6 +256,7 @@ class LCAppModel: ObservableObject, Hashable {
         var restoreMaximized: Bool?
         defer {
             if let restoreMaximized { UserDefaults.standard.set(restoreMaximized, forKey: "LCLaunchMultitaskMaximized") }
+            UserDefaults.standard.removeObject(forKey: "ArivaChromeless")
         }
         if arivaJIT {
             try ArivaJITEngine.checkReady()
@@ -265,6 +266,7 @@ class LCAppModel: ObservableObject, Hashable {
             multitask = true
             restoreMaximized = UserDefaults.standard.bool(forKey: "LCLaunchMultitaskMaximized")
             UserDefaults.standard.set(true, forKey: "LCLaunchMultitaskMaximized")
+            UserDefaults.standard.set(true, forKey: "ArivaChromeless")
         }
         
         if MultitaskManager.isMultitasking() || multitask,

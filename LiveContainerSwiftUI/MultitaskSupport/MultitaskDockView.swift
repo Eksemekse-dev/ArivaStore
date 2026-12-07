@@ -439,6 +439,7 @@ class AppInfoProvider {
             self.apps.removeAll { $0.appUUID == appUUID }
             
             if self.apps.isEmpty {
+                self.arivaSuppressDock = false
                 self.hideDock()
             } else if self.isVisible {
                 self.updateDockFrame()
@@ -446,8 +447,11 @@ class AppInfoProvider {
         }
     }
     
+    /// Ariva: pełny ekran bez paska i docka (uruchomienie z JIT).
+    @objc public var arivaSuppressDock: Bool = false
+
     @objc public func showDock() {
-        guard isDockEnabled() else { return }
+        guard isDockEnabled(), !arivaSuppressDock else { return }
         guard !isVisible, let hostingController = hostingController else { return }
         
         guard let keyWindow = self.keyWindow else { return }
@@ -755,6 +759,7 @@ class AppInfoProvider {
     }
     
     @objc public func showDockFromHidden() {
+        guard !arivaSuppressDock else { return }
         DispatchQueue.main.async {
             self.isDockHidden = false
             self.updateDockFrame()

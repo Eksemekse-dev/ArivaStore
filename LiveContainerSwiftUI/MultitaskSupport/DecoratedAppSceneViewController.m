@@ -14,6 +14,7 @@
 @property(nonatomic) int pid;
 @property(nonatomic) CGRect originalFrame;
 @property(nonatomic) UIBarButtonItem *maximizeButton;
+@property(nonatomic) BOOL arivaChromeless;
 @property(nonatomic) bool isAppTerminationRequested;
 @end
 
@@ -27,6 +28,9 @@
     _dataUUID = dataUUID;
     _scaleRatio = 1.0;
     _isMaximized = [NSUserDefaults.lcUserDefaults boolForKey:@"LCLaunchMultitaskMaximized"];
+    _arivaChromeless = _isMaximized && [NSUserDefaults.lcUserDefaults boolForKey:@"ArivaChromeless"];
+    MultitaskDockManager.shared.arivaSuppressDock = _arivaChromeless;
+    if (_arivaChromeless) [MultitaskDockManager.shared hideDock];
     _appSceneVC = [[AppSceneViewController alloc] initWithBundleId:bundleId dataUUID:dataUUID delegate:self];
     self.title = windowName;
     [self setupDecoratedView];
@@ -491,7 +495,7 @@
     [self.view layoutIfNeeded];
     [UIView animateWithDuration:0.3 animations:^{
         BOOL bottomWindowBar = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCMultitaskBottomWindowBar"];
-        BOOL hideWindowBar = MultitaskDockManager.shared.isCollapsed && self.isMaximized;
+        BOOL hideWindowBar = self.isMaximized && (MultitaskDockManager.shared.isCollapsed || self.arivaChromeless);
         CGFloat navBarHeight = hideWindowBar ? 0 : 44;
         self.navigationBar.alpha = hideWindowBar ? 0 : 1;
         self.navigationBar.hidden = hideWindowBar;
