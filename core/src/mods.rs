@@ -18,6 +18,10 @@ pub struct Mods {
     pub dylibs: Vec<PathBuf>,
     /// Usuwa rozszerzenia i aplikację Watch: każde zajmuje osobne App ID z limitu 10 na tydzień.
     pub remove_extensions: bool,
+    /// Tylko przy ponownym podpisaniu samej ArivaStore: katalogi `.app` wbudowywane w `LCBaked/`.
+    pub bake: Vec<PathBuf>,
+    /// Nazwy katalogów `.app` usuwane z `LCBaked/`.
+    pub unbake: Vec<String>,
 }
 
 /// Rozpakowuje IPA do `work`, nanosi zmiany i zwraca ścieżkę katalogu `.app`.
@@ -30,6 +34,7 @@ pub fn prepare(ipa: &Path, work: &Path, mods: &Mods) -> Result<PathBuf, String> 
         // Zainstalowana aplikacja (np. sam ArivaStore): kopiujemy ją jak rozpakowane IPA.
         let target = work.join("Payload").join(ipa.file_name().ok_or("Błędna ścieżka aplikacji")?);
         copy_dir(ipa, &target)?;
+        bake(&target, mods)?;
         apply(&target, mods)?;
         if mods.bundle_id.is_empty() {
             strip_team_suffix(&target)?;
@@ -52,6 +57,31 @@ pub fn prepare(ipa: &Path, work: &Path, mods: &Mods) -> Result<PathBuf, String> 
         strip_team_suffix(&app)?;
     }
     Ok(app)
+}
+
+/// Wbudowuje aplikacje gości w pakiet gospodarza. Dzięki temu są podpisane razem z nim przy instalacji,
+/// a iOS ładuje ich pliki wykonywalne jak zwykłe biblioteki własnej aplikacji.
+fn bake(host: &Path, mods: &Mods) -> Result<(), String> {
+    let baked = host.join("LCBaked");
+    for name in &mods.unbake {
+        if name.contains('/') || name.starts_with('.') {
+            return Err(format!("Błędna nazwa aplikacji: {name}"));
+        }
+        let _ = fs::remove_dir_all(baked.join(name));
+    }
+    for source in &mods.bake {
+        let name = source.file_name().ok_or("Błędna ścieżka aplikacji do wbudowania")?;
+        if !source.join("Info.plist").is_file() {
+            return Err(format!("{} nie jest aplikacją", source.display()));
+        }
+        let target = baked.join(name);
+        let _ = fs::remove_dir_all(&target);
+        copy_dir(source, &target)?;
+    }
+    if baked.is_dir() && fs::read_dir(&baked).map_err(|e| e.to_string())?.next().is_none() {
+        let _ = fs::remove_dir(&baked);
+    }
+    Ok(())
 }
 
 fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
@@ -265,6 +295,8 @@ mod tests {
             icon_files: vec![icon],
             dylibs: vec![],
             remove_extensions: false,
+            bake: vec![],
+            unbake: vec![],
         };
         apply(&app, &mods).unwrap();
 
@@ -285,6 +317,27 @@ mod tests {
         apply(&app, &strip).unwrap();
         assert!(!app.join("PlugIns").exists());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn apps_are_baked_and_unbaked() {
+        let root = std::env::temp_dir().join("ariva-bake-test");
+        let _ = fs::remove_dir_all(&root);
+        let host = root.join("Host.app");
+        let guest = root.join("Guest.app");
+        fs::create_dir_all(&host).unwrap();
+        fs::create_dir_all(&guest).unwrap();
+        fs::write(guest.join("Info.plist"), b"x").unwrap();
+        fs::write(guest.join("Guest"), b"bin").unwrap();
+        let add = Mods { bake: vec![guest.clone()], ..Mods::default() };
+        bake(&host, &add).unwrap();
+        assert!(host.join("LCBaked/Guest.app/Guest").is_file());
+        let del = Mods { unbake: vec!["Guest.app".into()], ..Mods::default() };
+        bake(&host, &del).unwrap();
+        assert!(!host.join("LCBaked").exists());
+        let bad = Mods { unbake: vec!["../x".into()], ..Mods::default() };
+        assert!(bake(&host, &bad).is_err());
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

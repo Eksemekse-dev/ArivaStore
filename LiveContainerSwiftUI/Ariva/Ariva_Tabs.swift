@@ -7,9 +7,45 @@ struct ArivaLCPanel: View {
     @EnvironmentObject var model: ArivaModel
     @EnvironmentObject var sharedModel: SharedModel
     @AppStorage("arivaBuiltInJIT") private var builtInJIT = false
+    @State private var bakeSelection: Set<String> = []
+    @State private var unbakeSelection: Set<String> = []
+    @State private var bakeRefresh = 0
+
+    private var bakePanel: some View {
+        let _ = bakeRefresh
+        return DisclosureGroup("Wbuduj aplikacje w ArivaStore (bez podpisu w LC)") {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Od iOS 26 system ładuje tylko biblioteki z pakietu zainstalowanego razem z aplikacją. Wbudowana apka jest podpisywana wraz z ArivaStore i uruchamia się bez certyfikatu w LC. ArivaStore zrestartuje się po wbudowaniu, a rozmiar jej instalacji wzrośnie o rozmiar aplikacji.")
+                    .font(.caption).foregroundStyle(.secondary)
+                ForEach(ArivaBaked.installable, id: \.self) { name in
+                    Toggle(name.replacingOccurrences(of: ".app", with: ""), isOn: Binding(
+                        get: { bakeSelection.contains(name) },
+                        set: { if $0 { bakeSelection.insert(name) } else { bakeSelection.remove(name) } }))
+                }
+                if ArivaBaked.installable.isEmpty {
+                    Text("Brak zwykłych aplikacji do wbudowania.").font(.caption)
+                }
+                ForEach(ArivaBaked.names, id: \.self) { name in
+                    Toggle("Wbudowana: \(name.replacingOccurrences(of: ".app", with: "")) (zaznacz, by usunąć)", isOn: Binding(
+                        get: { unbakeSelection.contains(name) },
+                        set: { if $0 { unbakeSelection.insert(name) } else { unbakeSelection.remove(name) } }))
+                }
+                Button {
+                    model.bake(Array(bakeSelection), remove: Array(unbakeSelection))
+                    bakeSelection = []
+                    unbakeSelection = []
+                } label: {
+                    Label("Zastosuj i zaktualizuj ArivaStore", systemImage: "square.and.arrow.down.on.square")
+                }
+                .disabled((bakeSelection.isEmpty && unbakeSelection.isEmpty) || model.busy != nil)
+            }
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            bakePanel
+
             Button {
                 sharedModel.selectedTab = .settings
             } label: {

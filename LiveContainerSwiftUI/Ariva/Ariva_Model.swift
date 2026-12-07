@@ -349,6 +349,19 @@ final class ArivaModel: ObservableObject {
         }
     }
 
+    /// Wbudowuje wskazane aplikacje LC w ArivaStore (i usuwa wskazane z wbudowanych), po czym instaluje
+    /// ArivaStore od nowa. Aplikacja się zrestartuje; wbudowane aplikacje działają bez podpisywania w LC.
+    func bake(_ add: [String], remove: [String] = []) {
+        let options = installed.first { $0.bundleID == Bundle.main.bundleIdentifier }?.options
+            ?? ArivaInstallOptions(increasedMemoryLimit: increasedMemoryLimit)
+        run("Wbudowywanie aplikacji w ArivaStore…") {
+            for name in add { await ArivaBaked.prepare(name) }
+            try await self.sideload(ipa: "self", title: "ArivaStore", options: options,
+                                    bake: add.map { LCPath.bundlePath.appendingPathComponent($0) },
+                                    unbake: remove)
+        }
+    }
+
     /// Aplikacje z iPhone'a (do zakładki JIT).
     @Published var deviceApps: [ArivaCore.DeviceApp] = []
 
@@ -358,7 +371,8 @@ final class ArivaModel: ObservableObject {
         }
     }
 
-    private func sideload(ipa: String, title: String, options: ArivaInstallOptions, refreshOnly: Bool = false) async throws {
+    private func sideload(ipa: String, title: String, options: ArivaInstallOptions, refreshOnly: Bool = false,
+                          bake: [URL] = [], unbake: [String] = []) async throws {
         // "self": podpisujemy ponownie zainstalowaną ArivaStore (folder .app zamiast IPA).
         let file = ipa == "self" ? Bundle.main.bundleURL : ArivaPaths.ipas.appendingPathComponent(ipa)
         var keep = ipa == "self" || installed.contains { $0.ipa == ipa }
@@ -385,6 +399,8 @@ final class ArivaModel: ObservableObject {
             "icon_files": options.hasIcon ? arivaIconSizes.map { mods.appendingPathComponent($0.name).path } : [],
             "dylibs": options.dylibs.map { mods.appendingPathComponent($0).path },
             "remove_extensions": options.removeExtensions ?? false,
+            "bake": bake.map(\.path),
+            "unbake": unbake,
         ] as [String: Any]
 
         UserDefaults.standard.set(ipa, forKey: "pendingIPA")
