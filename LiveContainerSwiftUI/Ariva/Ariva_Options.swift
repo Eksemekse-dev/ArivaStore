@@ -85,6 +85,11 @@ struct ArivaOptionsView: View {
 
                 Section {
                     Toggle("Zwiększony limit pamięci", isOn: $options.increasedMemoryLimit)
+                    Toggle("Usuń rozszerzenia z IPA", isOn: Binding(
+                        get: { options.removeExtensions ?? false },
+                        set: { options.removeExtensions = $0 }))
+                } footer: {
+                    Text("Każde rozszerzenie (widżety, udostępnianie, Watch) zajmuje osobne App ID. Po usunięciu apka zużywa tylko jedno, ale te funkcje przestaną działać, a niektóre aplikacje mogą nie działać w pełni.")
                 }
             }
             .navigationTitle("Instalacja")

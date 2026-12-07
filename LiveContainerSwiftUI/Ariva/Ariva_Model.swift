@@ -306,14 +306,20 @@ final class ArivaModel: ObservableObject {
     }
 
     func refreshAll() {
+        guard !installed.isEmpty else { return }
+        run("Odświeżanie…") { _ = try await self.refreshAllNow() }
+    }
+
+    /// Odświeża podpisy wszystkich aplikacji i czeka na wynik (używane też przez Skróty).
+    /// Zwraca liczbę odświeżonych aplikacji. ArivaStore na końcu, bo jej odświeżenie może ją zrestartować.
+    func refreshAllNow() async throws -> Int {
         let own = Bundle.main.bundleIdentifier
         let apps = installed.filter { $0.bundleID != own } + installed.filter { $0.bundleID == own }
-        guard !apps.isEmpty else { return }
-        run("Odświeżanie…") {
-            for app in apps {
-                try await self.sideload(ipa: app.ipa, title: app.name, options: self.options(for: app), refreshOnly: true)
-            }
+        defer { busy = nil; progress = nil }
+        for app in apps {
+            try await sideload(ipa: app.ipa, title: app.name, options: options(for: app), refreshOnly: true)
         }
+        return apps.count
     }
 
     /// Podpisuje ArivaStore ponownie bieżącym certyfikatem i instaluje ją od nowa.
@@ -362,6 +368,7 @@ final class ArivaModel: ObservableObject {
             "bundle_id": options.bundleID,
             "icon_files": options.hasIcon ? arivaIconSizes.map { mods.appendingPathComponent($0.name).path } : [],
             "dylibs": options.dylibs.map { mods.appendingPathComponent($0).path },
+            "remove_extensions": options.removeExtensions ?? false,
         ] as [String: Any]
 
         UserDefaults.standard.set(ipa, forKey: "pendingIPA")

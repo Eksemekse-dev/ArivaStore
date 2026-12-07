@@ -33,6 +33,8 @@ struct ArivaInstallOptions: Codable {
     var hasIcon = false
     var dylibs: [String] = []
     var increasedMemoryLimit = true
+    /// Opcjonalne, żeby zapisane wcześniej ustawienia nadal się wczytywały.
+    var removeExtensions: Bool? = nil
 }
 
 /// Wybór miejsca instalacji: silnik LiveContainer albo zwykły sideload na iPhone'a.

@@ -16,6 +16,8 @@ pub struct Mods {
     /// Gotowe pliki PNG o nazwach z `ICON_FILES`.
     pub icon_files: Vec<PathBuf>,
     pub dylibs: Vec<PathBuf>,
+    /// Usuwa rozszerzenia i aplikację Watch: każde zajmuje osobne App ID z limitu 10 na tydzień.
+    pub remove_extensions: bool,
 }
 
 /// Rozpakowuje IPA do `work`, nanosi zmiany i zwraca ścieżkę katalogu `.app`.
@@ -119,6 +121,12 @@ fn write_plist(path: &Path, dict: Dictionary) -> Result<(), String> {
 fn apply(app: &Path, mods: &Mods) -> Result<(), String> {
     let info_path = app.join("Info.plist");
     let mut info = read_plist(&info_path)?;
+
+    if mods.remove_extensions {
+        for folder in ["PlugIns", "Extensions", "Watch", "WatchKit", "_WatchKitStub"] {
+            let _ = fs::remove_dir_all(app.join(folder));
+        }
+    }
 
     if !mods.name.is_empty() {
         // Tylko nazwa wyświetlana: CFBundleName trafia do nazwy App ID u Apple.
@@ -256,6 +264,7 @@ mod tests {
             bundle_id: "com.new.app".into(),
             icon_files: vec![icon],
             dylibs: vec![],
+            remove_extensions: false,
         };
         apply(&app, &mods).unwrap();
 
@@ -271,6 +280,10 @@ mod tests {
 
         let bad = Mods { bundle_id: "zły id".into(), ..Mods::default() };
         assert!(apply(&app, &bad).is_err());
+
+        let strip = Mods { remove_extensions: true, ..Mods::default() };
+        apply(&app, &strip).unwrap();
+        assert!(!app.join("PlugIns").exists());
         fs::remove_dir_all(root).unwrap();
     }
 
