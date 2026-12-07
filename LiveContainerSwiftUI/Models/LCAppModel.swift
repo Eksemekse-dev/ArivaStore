@@ -247,14 +247,24 @@ class LCAppModel: ObservableObject, Hashable {
         let classicMode = appInfo.defaultClassicMode
         var multitask = classicMode == 0 ? (multitask ?? shouldLaunchInMultitaskMode) : false
 
-        // Wbudowany debugger ArivaStore: cel musi być osobnym procesem, więc zawsze okno LiveProcess.
-        let arivaJIT = forceJIT != false && (arivaScript != nil || ArivaJITEngine.launchWithBuiltIn)
+        // Wbudowany debugger ArivaStore. Przełącznik w ArivaStore działa tylko dla aplikacji, które mają
+        // w ustawieniach LiveContainera zaznaczone „Uruchom z JIT”; pozostałe startują normalnie, bez JIT.
+        // Skrypt wybrany ręcznie w zakładce JIT (arivaScript) zawsze włącza JIT.
+        let arivaJIT = forceJIT != false
+            && (arivaScript != nil || (ArivaJITEngine.launchWithBuiltIn && appInfo.isJITNeeded))
+        // Cel musi być osobnym procesem, więc okno LiveProcess, i to na cały ekran, bez migania małego okienka.
+        var restoreMaximized: Bool?
+        defer {
+            if let restoreMaximized { UserDefaults.standard.set(restoreMaximized, forKey: "LCLaunchMultitaskMaximized") }
+        }
         if arivaJIT {
             try ArivaJITEngine.checkReady()
             guard classicMode == 0 else {
                 throw "Wbudowany JIT nie działa w trybie klasycznym tej aplikacji."
             }
             multitask = true
+            restoreMaximized = UserDefaults.standard.bool(forKey: "LCLaunchMultitaskMaximized")
+            UserDefaults.standard.set(true, forKey: "LCLaunchMultitaskMaximized")
         }
         
         if MultitaskManager.isMultitasking() || multitask,

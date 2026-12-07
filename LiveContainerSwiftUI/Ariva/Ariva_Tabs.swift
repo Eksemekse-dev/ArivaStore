@@ -96,7 +96,7 @@ struct ArivaLCPanel: View {
             if #available(iOS 17.4, *) {
                 Toggle("JIT z ArivaStore przy uruchamianiu", isOn: $builtInJIT)
                 if builtInJIT {
-                    Text("Aplikacja otworzy się w oknie (wielozadaniowość), a wbudowany debugger podłączy się do niej. Potrzebny plik parowania i LocalDevVPN.")
+                    Text("Dotyczy aplikacji z zaznaczonym w ustawieniach LiveContainera „Uruchom z JIT”: otworzą się na cały ekran w trybie wielozadaniowym, a wbudowany debugger podłączy się do nich. Pozostałe aplikacje uruchamiają się normalnie, bez JIT. Potrzebny plik parowania i LocalDevVPN.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
