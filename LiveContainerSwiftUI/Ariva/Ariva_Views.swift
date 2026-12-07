@@ -193,6 +193,7 @@ struct ArivaSettingsView: View {
     @EnvironmentObject var model: ArivaModel
     @State private var password = ""
     @State private var importing = false
+    @AppStorage(ArivaBackground.enabledKey) private var backgroundRefresh = true
 
     var body: some View {
         NavigationStack {
@@ -234,6 +235,18 @@ struct ArivaSettingsView: View {
                     Text("Urządzenie")
                 } footer: {
                     Text("Włącz LocalDevVPN. Od iOS 26.4 potrzebny jest plik RPPairing.")
+                }
+
+                Section {
+                    Toggle("Odświeżaj w tle codziennie", isOn: $backgroundRefresh)
+                        .onChange(of: backgroundRefresh) { _ in ArivaBackground.schedule() }
+                    if let status = UserDefaults.standard.string(forKey: ArivaBackground.statusKey) {
+                        Text("Ostatnio: \(status)").font(.footnote).foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Text("Odświeżanie w tle")
+                } footer: {
+                    Text("iOS uruchamia to sam, zwykle w nocy lub na ładowarce, po 10:00, ale nie gwarantuje godziny. Potrzebny włączony LocalDevVPN. Dokładną porę da automatyzacja w Skrótach.")
                 }
 
                 Section {
