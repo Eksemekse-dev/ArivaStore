@@ -56,7 +56,7 @@ enum ArivaBaked {
     /// bo po wbudowaniu pakiet jest tylko do odczytu. Wynik podpisywania pomijamy: i tak podpisze ją ArivaStore.
     static func prepare(_ name: String) async {
         let path = LCPath.bundlePath.appendingPathComponent(name).path
-        let info = LCAppInfo(bundlePath: path)
+        guard let info = LCAppInfo(bundlePath: path) else { return }
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             info.patchExecAndSignIfNeed(completionHandler: { _, _ in
                 continuation.resume()
