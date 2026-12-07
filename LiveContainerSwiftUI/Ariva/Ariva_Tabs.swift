@@ -7,6 +7,8 @@ struct ArivaLCPanel: View {
     @EnvironmentObject var model: ArivaModel
     @EnvironmentObject var sharedModel: SharedModel
     @AppStorage("arivaBuiltInJIT") private var builtInJIT = false
+    @AppStorage("arivaSwapEnabled") private var swapEnabled = false
+    @AppStorage("arivaSwapLimitMB") private var swapLimitMB = 3800
     @State private var bakeSelection: Set<String> = []
     @State private var unbakeSelection: Set<String> = []
     @State private var bakeRefresh = 0
@@ -42,8 +44,28 @@ struct ArivaLCPanel: View {
         }
     }
 
+    private var swapPanel: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle("Eksperymentalny swap na dysk", isOn: $swapEnabled)
+                .onChange(of: swapEnabled) { _ in syncSwapSettings() }
+            if swapEnabled {
+                Stepper("Próg: \(swapLimitMB) MB", value: $swapLimitMB, in: 1000...8000, step: 100)
+                    .onChange(of: swapLimitMB) { _ in syncSwapSettings() }
+            }
+            Text("Gdy aplikacja uruchomiona w LC przekroczy ten poziom pamięci, jej duże alokacje trafiają do plików na dysku zamiast do RAM-u. Zmniejsza ryzyko zabicia aplikacji przez iOS, ale zwalnia pracę. Działa po ponownym uruchomieniu aplikacji; nie obejmuje pamięci przydzielonej wcześniej. Opcja eksperymentalna.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    /// Bootstrap LC czyta te wartości z grupy aplikacji (obecne też w procesach LiveProcess).
+    private func syncSwapSettings() {
+        LCUtils.appGroupUserDefault.set(swapEnabled, forKey: "arivaSwapEnabled")
+        LCUtils.appGroupUserDefault.set(swapLimitMB, forKey: "arivaSwapLimitMB")
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            swapPanel
             bakePanel
 
             Button {

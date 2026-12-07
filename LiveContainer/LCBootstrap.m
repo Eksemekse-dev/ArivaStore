@@ -603,6 +603,15 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     if(isLiveProcess) {
         NSURLSCGuestHooksInit();
     }
+    // Eksperymentalny „swap na dysk” (ustawienia LC → ArivaStore): po przekroczeniu progu pamięci duże alokacje idą do plików.
+    if(!isSideStore) {
+        NSUserDefaults *swapDefaults = [NSUserDefaults lcSharedDefaults];
+        id enabled = [swapDefaults objectForKey:@"arivaSwapEnabled"] ?: [lcUserDefaults objectForKey:@"arivaSwapEnabled"];
+        id limit = [swapDefaults objectForKey:@"arivaSwapLimitMB"] ?: [lcUserDefaults objectForKey:@"arivaSwapLimitMB"];
+        if ([enabled boolValue]) {
+            ArivaSwapInit([limit unsignedLongLongValue] ?: 3800);
+        }
+    }
     // ignore setting handler from guest app
     litehook_rebind_symbol(LITEHOOK_REBIND_GLOBAL, NSSetUncaughtExceptionHandler, hook_do_nothing, nil);
     
