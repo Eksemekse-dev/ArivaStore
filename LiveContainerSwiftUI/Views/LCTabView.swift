@@ -181,6 +181,11 @@ struct LCTabView: View {
             switch host {
             case "livecontainer-launch", "install", "open-web-page", "open-url":
                 sharedModel.selectedTab = .apps
+            case "ariva-refresh":
+                // Akcja Skrótów „Odśwież wszystkie apki”.
+                sharedModel.selectedTab = .ariva
+                arivaModel.refreshAll()
+                return
             case "certificate":
                 sharedModel.selectedTab = .settings
             case "source":
