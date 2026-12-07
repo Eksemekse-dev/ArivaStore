@@ -118,3 +118,10 @@ enum ArivaPaths {
         return url
     }
 }
+
+/// Wyeksportowany podpis (.p12) wraz z hasłem do pliku.
+struct ArivaP12Export: Identifiable {
+    let id = UUID()
+    let url: URL
+    let password: String
+}

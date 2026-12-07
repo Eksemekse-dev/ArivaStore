@@ -48,8 +48,44 @@ struct ArivaOverlays: ViewModifier {
             }
         }
         .background {
+            Color.clear.sheet(item: $model.exportedP12) { export in
+                ArivaP12ExportView(export: export)
+            }
+        }
+        .background {
             Color.clear.sheet(item: $model.pending) { item in
                 ArivaOptionsView(item: item, memoryLimit: model.increasedMemoryLimit)
+            }
+        }
+    }
+}
+
+@available(iOS 16.0, *)
+struct ArivaP12ExportView: View {
+    let export: ArivaP12Export
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    ShareLink(item: export.url) {
+                        Label("Zapisz / udostępnij ArivaStore.p12", systemImage: "square.and.arrow.up")
+                    }
+                } footer: {
+                    Text("Plik jest ważny, dopóki certyfikat nie wygaśnie lub nie zostanie unieważniony. Nie udostępniaj go nikomu: pozwala podpisywać aplikacje Twoim kontem.")
+                }
+                Section {
+                    Text(export.password).font(.body.monospaced()).textSelection(.enabled)
+                    Button("Kopiuj hasło") { UIPasteboard.general.string = export.password }
+                } header: {
+                    Text("Hasło do pliku")
+                }
+            }
+            .navigationTitle("Podpis .p12")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Gotowe") { dismiss() } }
             }
         }
     }

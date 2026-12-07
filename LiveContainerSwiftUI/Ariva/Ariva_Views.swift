@@ -237,6 +237,15 @@ struct ArivaSettingsView: View {
                 }
 
                 Section {
+                    Button("Eksportuj podpis (.p12)") { model.exportP12() }
+                        .disabled(model.busy != nil)
+                } header: {
+                    Text("Certyfikat podpisu")
+                } footer: {
+                    Text("Zapisuje plik .p12 z certyfikatem, którym ArivaStore podpisuje aplikacje, razem z hasłem do niego. Przyda się np. w innym sideloaderze.")
+                }
+
+                Section {
                     Toggle("Zwiększony limit pamięci", isOn: model.$increasedMemoryLimit)
                 } header: {
                     Text("Instalacja na iPhonie")

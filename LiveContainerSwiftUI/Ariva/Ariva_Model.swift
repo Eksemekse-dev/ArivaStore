@@ -23,6 +23,7 @@ final class ArivaModel: ObservableObject {
     @Published var certificateChoice: ArivaCertificateRequest?
     @Published var targetChoice: ArivaPendingTargetChoice?
     @Published var pending: ArivaPendingInstall?
+    @Published var exportedP12: ArivaP12Export?
     @Published var hasPairing = FileManager.default.fileExists(atPath: ArivaPaths.pairing.path)
 
     /// Ustawiane przez widok: przekazuje plik IPA do silnika LiveContainer (zakładka „Aplikacje LC”).
@@ -88,40 +89,55 @@ final class ArivaModel: ObservableObject {
 
     // MARK: Podpis dla LiveContainer
 
+    /// Pobiera certyfikat podpisu ArivaStore jako dane .p12 i hasło (loguje się, jeśli trzeba).
+    private func fetchP12() async throws -> (data: Data, password: String) {
+        if teamID == nil {
+            guard let password = ArivaKeychain.load(), !email.isEmpty else {
+                throw ArivaCoreError(message: "Najpierw zaloguj się na Apple ID: zakładka Ariva → Ustawienia.")
+            }
+            busy = "Logowanie…"
+            try await signIn(password: password)
+            busy = "Pobieranie certyfikatu…"
+        }
+        let certificate = try await ArivaCore.exportCertificate { choice in
+            Task { @MainActor in self.certificateChoice = choice }
+        }
+        var data = Data()
+        var index = certificate.p12_hex.startIndex
+        while index < certificate.p12_hex.endIndex {
+            let next = certificate.p12_hex.index(index, offsetBy: 2)
+            guard let byte = UInt8(certificate.p12_hex[index..<next], radix: 16) else {
+                throw ArivaCoreError(message: "Uszkodzone dane certyfikatu.")
+            }
+            data.append(byte)
+            index = next
+        }
+        return (data, certificate.password)
+    }
+
+    /// Zapisuje podpis do pliku .p12 i pokazuje okno z udostępnianiem oraz hasłem.
+    func exportP12() {
+        run("Pobieranie certyfikatu…") {
+            let (data, password) = try await self.fetchP12()
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("ArivaStore.p12")
+            try data.write(to: url, options: .atomic)
+            self.exportedP12 = ArivaP12Export(url: url, password: password)
+        }
+    }
+
     /// Ustawia w LiveContainer ten sam certyfikat, którym ArivaStore podpisuje aplikacje.
     func importCertificateFromAriva() {
         run("Pobieranie certyfikatu…") {
-            if self.teamID == nil {
-                guard let password = ArivaKeychain.load(), !self.email.isEmpty else {
-                    throw ArivaCoreError(message: "Najpierw zaloguj się na Apple ID: zakładka Ariva → Ustawienia.")
-                }
-                self.busy = "Logowanie…"
-                try await self.signIn(password: password)
-                self.busy = "Pobieranie certyfikatu…"
-            }
-            let certificate = try await ArivaCore.exportCertificate { choice in
-                Task { @MainActor in self.certificateChoice = choice }
-            }
+            let (data, password) = try await self.fetchP12()
 
-            var data = Data()
-            var index = certificate.p12_hex.startIndex
-            while index < certificate.p12_hex.endIndex {
-                let next = certificate.p12_hex.index(index, offsetBy: 2)
-                guard let byte = UInt8(certificate.p12_hex[index..<next], radix: 16) else {
-                    throw ArivaCoreError(message: "Uszkodzone dane certyfikatu.")
-                }
-                data.append(byte)
-                index = next
-            }
-
-            guard let team = LCUtils.getCertTeamId(withKeyData: data, password: certificate.password) else {
+            guard let team = LCUtils.getCertTeamId(withKeyData: data, password: password) else {
                 throw ArivaCoreError(message: "LiveContainer nie potrafi odczytać tego certyfikatu.")
             }
             guard team == LCSharedUtils.teamIdentifier() else {
                 throw ArivaCoreError(message: "Certyfikat należy do zespołu \(team), a ArivaStore jest podpisana innym. Zaloguj się tym Apple ID, którym ją zainstalowano.")
             }
             LCUtils.appGroupUserDefault.set(data, forKey: "LCCertificateData")
-            LCUtils.appGroupUserDefault.set(certificate.password, forKey: "LCCertificatePassword")
+            LCUtils.appGroupUserDefault.set(password, forKey: "LCCertificatePassword")
             LCUtils.appGroupUserDefault.set(Date(), forKey: "LCCertificateUpdateDate")
             UserDefaults.standard.set(LCSharedUtils.appGroupID(), forKey: "LCAppGroupID")
             self.message = "Podpis zaimportowany do LiveContainer."
