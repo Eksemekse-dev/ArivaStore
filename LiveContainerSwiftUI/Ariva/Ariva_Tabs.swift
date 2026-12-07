@@ -174,13 +174,13 @@ struct ArivaJITView: View {
                         Label("Wykryj aplikacje z iPhone'a", systemImage: "arrow.clockwise")
                     }
                     .disabled(model.busy != nil)
-                    ForEach(model.deviceApps.filter { $0.bundle_id != Bundle.main.bundleIdentifier }) { app in
+                    ForEach(model.deviceApps.filter { $0.debuggable && $0.bundle_id != Bundle.main.bundleIdentifier }) { app in
                         HStack {
                             VStack(alignment: .leading) {
                                 Text(app.name)
-                                Text(app.debuggable ? app.bundle_id : "\(app.bundle_id) (bez get-task-allow)")
+                                Text(app.bundle_id)
                                     .font(.caption)
-                                    .foregroundStyle(app.debuggable ? Color.secondary : Color.orange)
+                                    .foregroundStyle(.secondary)
                             }
                             Spacer()
                             Button("Aktywuj JIT") { launch(bundleID: app.bundle_id, name: app.name) }
