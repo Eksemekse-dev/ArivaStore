@@ -609,7 +609,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
         id enabled = [swapDefaults objectForKey:@"arivaSwapEnabled"] ?: [lcUserDefaults objectForKey:@"arivaSwapEnabled"];
         id limit = [swapDefaults objectForKey:@"arivaSwapLimitMB"] ?: [lcUserDefaults objectForKey:@"arivaSwapLimitMB"];
         if ([enabled boolValue]) {
-            ArivaSwapInit([limit unsignedLongLongValue] ?: 3800);
+            ArivaSwapInit([limit unsignedLongLongValue] ?: 3800, !checkJITEnabled());
         }
     }
     // ignore setting handler from guest app

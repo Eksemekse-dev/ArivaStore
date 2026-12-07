@@ -154,7 +154,9 @@ static void *hook_mmap(void *addr, size_t len, int prot, int flags, int fd, off_
     return orig_mmap(addr, len, prot, flags, fd, off);
 }
 
-void ArivaSwapInit(uint64_t limitMB) {
+// allowMmap = NO przy włączonym JIT: silniki JIT mapują pamięć anonimowo, a potem nadają jej PROT_EXEC;
+// mapowanie pliku z uprawnieniem wykonywania zabiłoby proces (brak podpisu kodu), więc mmap zostaje nietknięty.
+void ArivaSwapInit(uint64_t limitMB, BOOL allowMmap) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         swapLimitBytes = limitMB * 1024ull * 1024ull;
@@ -179,6 +181,6 @@ void ArivaSwapInit(uint64_t limitMB) {
         litehook_rebind_symbol(LITEHOOK_REBIND_GLOBAL, malloc, hook_malloc, nil);
         litehook_rebind_symbol(LITEHOOK_REBIND_GLOBAL, calloc, hook_calloc, nil);
         litehook_rebind_symbol(LITEHOOK_REBIND_GLOBAL, valloc, hook_valloc, nil);
-        litehook_rebind_symbol(LITEHOOK_REBIND_GLOBAL, mmap, hook_mmap, nil);
+        if (allowMmap) litehook_rebind_symbol(LITEHOOK_REBIND_GLOBAL, mmap, hook_mmap, nil);
     });
 }
