@@ -102,7 +102,7 @@ public struct DocModifier: ViewModifier {
                 controller.allowsMultipleSelection = multiple
                 controller.delegate = delegate
                 self.docController = controller
-                sceneDelegate.window?.rootViewController?.present(controller, animated: true)
+                sceneDelegate.window?.rootViewController?.arivaTopPresenter.present(controller, animated: true)
             } else if !isPresented, let docController = docController {
                 docController.dismiss(animated: true)
                 self.docController = nil
@@ -152,7 +152,7 @@ public struct TextFieldAlertModifier: ViewModifier {
             if isPresented, alertController == nil {
                 let alertController = makeAlertController()
                 self.alertController = alertController
-                sceneDelegate.window?.rootViewController?.present(alertController, animated: true)
+                sceneDelegate.window?.rootViewController?.arivaTopPresenter.present(alertController, animated: true)
             } else if !isPresented, let alertController = alertController {
                 alertController.dismiss(animated: true)
                 self.alertController = nil
@@ -385,5 +385,15 @@ extension UIViewController {
         } else {
             presentError()
         }
+    }
+}
+
+
+extension UIViewController {
+    /// Najwyżej wyświetlany kontroler (np. sheet), z którego można pokazać kolejne okno.
+    var arivaTopPresenter: UIViewController {
+        var top = self
+        while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+        return top
     }
 }

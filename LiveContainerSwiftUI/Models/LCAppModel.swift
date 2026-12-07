@@ -263,10 +263,15 @@ class LCAppModel: ObservableObject, Hashable {
             guard classicMode == 0 else {
                 throw "Wbudowany JIT nie działa w trybie klasycznym tej aplikacji."
             }
+            // Jeśli aplikacja i tak ma startować w trybie wielozadaniowym (ustawienie globalne albo
+            // wybór dla tej aplikacji), zostaje zwykłe okno, tylko z JIT. Inaczej: pełny ekran bez pasków.
+            let alreadyMultitask = multitask
             multitask = true
-            restoreMaximized = UserDefaults.standard.bool(forKey: "LCLaunchMultitaskMaximized")
-            UserDefaults.standard.set(true, forKey: "LCLaunchMultitaskMaximized")
-            UserDefaults.standard.set(true, forKey: "ArivaChromeless")
+            if !alreadyMultitask {
+                restoreMaximized = UserDefaults.standard.bool(forKey: "LCLaunchMultitaskMaximized")
+                UserDefaults.standard.set(true, forKey: "LCLaunchMultitaskMaximized")
+                UserDefaults.standard.set(true, forKey: "ArivaChromeless")
+            }
         }
         
         if MultitaskManager.isMultitasking() || multitask,
