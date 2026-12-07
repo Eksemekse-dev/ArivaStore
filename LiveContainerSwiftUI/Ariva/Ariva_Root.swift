@@ -32,31 +32,8 @@ struct ArivaOverlays: ViewModifier {
                 Text(model.message ?? "")
             }
         }
-        .background {
-            Color.clear.sheet(item: $model.twoFactor) { request in
-                ArivaTwoFactorView(request: request)
-            }
-        }
-        .background {
-            Color.clear.sheet(item: $model.certificateChoice) { request in
-                ArivaCertificateView(request: request)
-            }
-        }
-        .background {
-            Color.clear.sheet(item: $model.targetChoice) { choice in
-                ArivaTargetChoiceView(choice: choice)
-            }
-        }
-        .background {
-            Color.clear.sheet(item: $model.exportedP12) { export in
-                ArivaP12ExportView(export: export)
-            }
-        }
-        .background {
-            Color.clear.sheet(item: $model.pending) { item in
-                ArivaOptionsView(item: item, memoryLimit: model.increasedMemoryLimit)
-            }
-        }
+        .modifier(ArivaSheetsA())
+        .modifier(ArivaSheetsB())
     }
 }
 
@@ -86,6 +63,47 @@ struct ArivaP12ExportView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Gotowe") { dismiss() } }
+            }
+        }
+    }
+}
+
+@available(iOS 16.0, *)
+private struct ArivaSheetsA: ViewModifier {
+    @EnvironmentObject var model: ArivaModel
+    func body(content: Content) -> some View {
+        content
+        .background {
+            Color.clear.sheet(item: $model.twoFactor) { request in
+                ArivaTwoFactorView(request: request)
+            }
+        }
+        .background {
+            Color.clear.sheet(item: $model.certificateChoice) { request in
+                ArivaCertificateView(request: request)
+            }
+        }
+        .background {
+            Color.clear.sheet(item: $model.targetChoice) { choice in
+                ArivaTargetChoiceView(choice: choice)
+            }
+        }
+    }
+}
+
+@available(iOS 16.0, *)
+private struct ArivaSheetsB: ViewModifier {
+    @EnvironmentObject var model: ArivaModel
+    func body(content: Content) -> some View {
+        content
+        .background {
+            Color.clear.sheet(item: $model.exportedP12) { export in
+                ArivaP12ExportView(export: export)
+            }
+        }
+        .background {
+            Color.clear.sheet(item: $model.pending) { item in
+                ArivaOptionsView(item: item, memoryLimit: model.increasedMemoryLimit)
             }
         }
     }
