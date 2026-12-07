@@ -15,7 +15,7 @@ void NSFMGuestHooksInit(void);
 void NSFMGuestExtensionHooksInit(NSString *parentContainerPath);
 void NSURLSCGuestHooksInit(void);
 void initDead10ccFix(void);
-void ArivaSwapInit(uint64_t limitMB, BOOL allowMmap);
+void ArivaSwapInit(uint64_t limitMB);
 void IDFVHookInit(NSUUID* uuid);
 void NSExtensionGuestHooksInit(NSURL *appURL, NSURL *containerURL);
 void GuestExtensionHooksInit(void);
