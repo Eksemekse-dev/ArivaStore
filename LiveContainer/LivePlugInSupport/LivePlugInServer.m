@@ -158,14 +158,31 @@ static xpc_connection_t memoryListener;
     // Host keeps the pages resident (random data, so compression cannot shrink them).
     arc4random_buf(region, length);
     int64_t hostBefore = LCFootprintMB();
+    BOOL hasCreate = LCShmemSymbolPresent("xpc_shared_memory_create");
     xpc_object_t shmem = LCXPCShmemCreate(region, length);
+    xpc_object_t entryObject = nil;
+    NSString *method = @"xpc_shared_memory";
     if (!shmem) {
-        completion(@"Host: xpc_shared_memory_create failed");
-        return;
+        kern_return_t kr = 0;
+        mach_port_t entry = LCMakeMemoryEntry(region, length, &kr);
+        if (entry == MACH_PORT_NULL) {
+            completion([NSString stringWithFormat:@"Host: xpc_shared_memory_create %@; memory entry fallback failed (kr=%d).", hasCreate ? @"returned NULL" : @"symbol missing", kr]);
+            return;
+        }
+        entryObject = LCXPCMachSend(entry);
+        if (!entryObject) {
+            completion(@"Host: memory entry created, but xpc_mach_send_create is unavailable.");
+            return;
+        }
+        method = @"mach memory entry";
     }
     xpc_object_t message = xpc_dictionary_create(NULL, NULL, 0);
     xpc_dictionary_set_int64(message, "cmd", LCLivePlugInCommandShareMemory);
-    xpc_dictionary_set_value(message, "shmem", shmem);
+    if (shmem) xpc_dictionary_set_value(message, "shmem", shmem);
+    if (entryObject) {
+        xpc_dictionary_set_value(message, "entry", entryObject);
+        xpc_dictionary_set_uint64(message, "length", length);
+    }
     xpc_connection_send_message_with_reply(guest, message, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(xpc_object_t reply) {
         if (xpc_get_type(reply) != XPC_TYPE_DICTIONARY) {
             completion(@"Guest did not answer (it may not support the test or the connection was closed).");
@@ -180,7 +197,7 @@ static xpc_connection_t memoryListener;
         int64_t mapped = xpc_dictionary_get_int64(reply, "mapped");
         int64_t after = xpc_dictionary_get_int64(reply, "after");
         int64_t avail = xpc_dictionary_get_int64(reply, "available");
-        completion([NSString stringWithFormat:@"Shared %d MB.\nHost (ArivaStore) footprint: %lld MB (after allocating).\nGuest footprint: %lld MB before, %lld MB after mapping, %lld MB after touching.\nGuest has %lld MB left to its limit.\nIf the guest rose by ~%d MB, shared memory is charged to it.", megabytes, hostBefore, before, mapped, after, avail, megabytes]);
+        completion([NSString stringWithFormat:@"Shared %d MB (%@).\nHost (ArivaStore) footprint: %lld MB (after allocating).\nGuest footprint: %lld MB before, %lld MB after mapping, %lld MB after touching.\nGuest has %lld MB left to its limit.\nIf the guest rose by ~%d MB, shared memory is charged to it.", megabytes, method, hostBefore, before, mapped, after, avail, megabytes]);
     });
 }
 

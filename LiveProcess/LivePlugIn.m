@@ -34,8 +34,20 @@ static void LCHandleShareMemory(xpc_object_t event, xpc_connection_t connection)
     int64_t before = LCGuestFootprintMB();
     void *region = NULL;
     size_t length = shmem ? LCXPCShmemMap(shmem, &region) : 0;
+    xpc_object_t entryObject = xpc_dictionary_get_value(event, "entry");
+    if (!length && entryObject) {
+        mach_port_t entry = LCXPCMachSendCopy(entryObject);
+        size_t want = (size_t)xpc_dictionary_get_uint64(event, "length");
+        vm_address_t address = 0;
+        if (entry != MACH_PORT_NULL && want &&
+            vm_map(mach_task_self(), &address, want, 0, VM_FLAGS_ANYWHERE, entry, 0, FALSE,
+                   VM_PROT_READ | VM_PROT_WRITE, VM_PROT_READ | VM_PROT_WRITE, VM_INHERIT_NONE) == KERN_SUCCESS) {
+            region = (void *)address;
+            length = want;
+        }
+    }
     if (!length || !region) {
-        xpc_dictionary_set_string(reply, "error", "xpc_shared_memory_map failed");
+        xpc_dictionary_set_string(reply, "error", "mapping the shared memory failed (xpc_shared_memory_map / vm_map)");
     } else {
         int64_t mapped = LCGuestFootprintMB();
         volatile unsigned char sum = 0;

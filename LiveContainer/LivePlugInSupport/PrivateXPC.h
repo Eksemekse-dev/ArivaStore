@@ -32,6 +32,28 @@ static inline size_t LCXPCShmemMap(xpc_object_t shmem, void * _Nullable * _Nonnu
     fn f = (fn)dlsym(RTLD_DEFAULT, "xpc_shared_memory_map");
     return f ? f(shmem, region) : 0;
 }
+// Fallback bez xpc_shared_memory_*: obiekt pamięci Mach (memory entry) wysyłany jako prawo wysyłania.
+static inline BOOL LCShmemSymbolPresent(const char *name) { return dlsym(RTLD_DEFAULT, name) != NULL; }
+/// Tworzy memory entry dla [region, region+length). Zwraca MACH_PORT_NULL i ustawia *kr przy błędzie.
+static inline mach_port_t LCMakeMemoryEntry(void *region, size_t length, kern_return_t *kr) {
+    typedef kern_return_t (*fn)(vm_map_t, unsigned long long *, unsigned long long, vm_prot_t, mach_port_t *, mach_port_t);
+    fn f = (fn)dlsym(RTLD_DEFAULT, "mach_make_memory_entry_64");
+    if (!f) { *kr = -1; return MACH_PORT_NULL; }
+    unsigned long long size = length;
+    mach_port_t entry = MACH_PORT_NULL;
+    *kr = f(mach_task_self(), &size, (unsigned long long)(uintptr_t)region, VM_PROT_READ | VM_PROT_WRITE, &entry, MACH_PORT_NULL);
+    return *kr == KERN_SUCCESS ? entry : MACH_PORT_NULL;
+}
+static inline xpc_object_t _Nullable LCXPCMachSend(mach_port_t port) {
+    typedef xpc_object_t (*fn)(mach_port_t);
+    fn f = (fn)dlsym(RTLD_DEFAULT, "xpc_mach_send_create");
+    return f ? f(port) : NULL;
+}
+static inline mach_port_t LCXPCMachSendCopy(xpc_object_t obj) {
+    typedef mach_port_t (*fn)(xpc_object_t);
+    fn f = (fn)dlsym(RTLD_DEFAULT, "xpc_mach_send_copy_right");
+    return f ? f(obj) : MACH_PORT_NULL;
+}
 extern xpc_object_t _Nullable launch_copy_extension_properties_for_pid(pid_t pid) XPC_RETURNS_RETAINED;
 
 @interface NSXPCListenerEndpoint (LCLiveProcessEndpoint)
