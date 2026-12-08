@@ -41,7 +41,7 @@ static inline mach_port_t LCMakeMemoryEntry(void *region, size_t length, kern_re
     if (!f) { *kr = -1; return MACH_PORT_NULL; }
     unsigned long long size = length;
     mach_port_t entry = MACH_PORT_NULL;
-    *kr = f(mach_task_self(), &size, (unsigned long long)(uintptr_t)region, VM_PROT_READ | VM_PROT_WRITE, &entry, MACH_PORT_NULL);
+    *kr = f(mach_task_self(), &size, (unsigned long long)(uintptr_t)region, VM_PROT_READ | VM_PROT_WRITE | 0x400000 /* MAP_MEM_VM_SHARE */, &entry, MACH_PORT_NULL);
     return *kr == KERN_SUCCESS ? entry : MACH_PORT_NULL;
 }
 static inline xpc_object_t _Nullable LCXPCMachSend(mach_port_t port) {

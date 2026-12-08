@@ -35,19 +35,32 @@ static void LCHandleShareMemory(xpc_object_t event, xpc_connection_t connection)
     void *region = NULL;
     size_t length = shmem ? LCXPCShmemMap(shmem, &region) : 0;
     xpc_object_t entryObject = xpc_dictionary_get_value(event, "entry");
+    char detail[160] = "no shmem and no entry in message";
     if (!length && entryObject) {
         mach_port_t entry = LCXPCMachSendCopy(entryObject);
         size_t want = (size_t)xpc_dictionary_get_uint64(event, "length");
         vm_address_t address = 0;
-        if (entry != MACH_PORT_NULL && want &&
-            vm_map(mach_task_self(), &address, want, 0, VM_FLAGS_ANYWHERE, entry, 0, FALSE,
-                   VM_PROT_READ | VM_PROT_WRITE, VM_PROT_READ | VM_PROT_WRITE, VM_INHERIT_NONE) == KERN_SUCCESS) {
-            region = (void *)address;
-            length = want;
+        kern_return_t kr = -1;
+        if (entry == MACH_PORT_NULL) {
+            snprintf(detail, sizeof detail, "entry port missing (xpc_mach_send_copy_right %s)",
+                     LCShmemSymbolPresent("xpc_mach_send_copy_right") ? "returned null" : "symbol missing");
+        } else if (!want) {
+            snprintf(detail, sizeof detail, "length missing");
+        } else {
+            kr = vm_map(mach_task_self(), &address, want, 0, VM_FLAGS_ANYWHERE, entry, 0, FALSE,
+                        VM_PROT_READ | VM_PROT_WRITE, VM_PROT_READ | VM_PROT_WRITE, VM_INHERIT_NONE);
+            if (kr == KERN_SUCCESS) {
+                region = (void *)address;
+                length = want;
+            } else {
+                snprintf(detail, sizeof detail, "vm_map failed kr=%d (%s)", kr, mach_error_string(kr));
+            }
         }
+    } else if (!length && shmem) {
+        snprintf(detail, sizeof detail, "xpc_shared_memory_map returned 0");
     }
     if (!length || !region) {
-        xpc_dictionary_set_string(reply, "error", "mapping the shared memory failed (xpc_shared_memory_map / vm_map)");
+        xpc_dictionary_set_string(reply, "error", detail);
     } else {
         int64_t mapped = LCGuestFootprintMB();
         volatile unsigned char sum = 0;
