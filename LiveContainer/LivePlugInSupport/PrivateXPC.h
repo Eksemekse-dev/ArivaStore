@@ -4,6 +4,7 @@
 #import <mach/mach.h>
 #import <xpc/xpc.h>
 
+#import <dlfcn.h>
 NS_ASSUME_NONNULL_BEGIN
 // The registered Mach port is a pipe rendezvous for an anonymous XPC listener.
 extern mach_port_t bootstrap_port;
@@ -20,8 +21,17 @@ extern pid_t LCXPCConnectionGetPID(xpc_connection_t connection) __asm("_xpc_conn
 extern void xpc_connection_kill(xpc_connection_t connection, int signal);
 
 extern void xpc_init_services(void);
-extern xpc_object_t _Nullable LCXPCShmemCreate(void *region, size_t length) __asm("_xpc_shared_memory_create");
-extern size_t LCXPCShmemMap(xpc_object_t shmem, void * _Nullable * _Nonnull region) __asm("_xpc_shared_memory_map");
+// Not linkable on iOS, so resolved at runtime (may be NULL).
+static inline xpc_object_t _Nullable LCXPCShmemCreate(void *region, size_t length) {
+    typedef xpc_object_t (*fn)(void *, size_t);
+    fn f = (fn)dlsym(RTLD_DEFAULT, "xpc_shared_memory_create");
+    return f ? f(region, length) : NULL;
+}
+static inline size_t LCXPCShmemMap(xpc_object_t shmem, void * _Nullable * _Nonnull region) {
+    typedef size_t (*fn)(xpc_object_t, void **);
+    fn f = (fn)dlsym(RTLD_DEFAULT, "xpc_shared_memory_map");
+    return f ? f(shmem, region) : 0;
+}
 extern xpc_object_t _Nullable launch_copy_extension_properties_for_pid(pid_t pid) XPC_RETURNS_RETAINED;
 
 @interface NSXPCListenerEndpoint (LCLiveProcessEndpoint)
