@@ -67,6 +67,7 @@ enum ArivaMemory {
     }
 }
 
+@available(iOS 16.0, *)
 struct ArivaMemorySection: View {
     @State private var tick = 0
     @State private var confirm = false
