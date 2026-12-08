@@ -249,6 +249,8 @@ struct ArivaSettingsView: View {
                     Text("iOS uruchamia to sam, zwykle w nocy lub na ładowarce, po 10:00, ale nie gwarantuje godziny. Potrzebny włączony LocalDevVPN. Dokładną porę da automatyzacja w Skrótach.")
                 }
 
+                ArivaMemorySection()
+
                 Section {
                     Button("Eksportuj podpis (.p12)") { model.exportP12() }
                         .disabled(model.busy != nil)

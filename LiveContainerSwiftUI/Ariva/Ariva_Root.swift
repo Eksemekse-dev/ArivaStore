@@ -34,6 +34,9 @@ struct ArivaOverlays: ViewModifier {
         }
         .modifier(ArivaSheetsA())
         .modifier(ArivaSheetsB())
+        .onAppear {
+            if let result = ArivaMemory.takeTestResult() { model.message = result }
+        }
     }
 }
 
