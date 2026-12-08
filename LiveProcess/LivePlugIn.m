@@ -9,12 +9,44 @@
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
 #import <mach-o/dyld.h>
+#import <mach/mach.h>
 #import "../LiveContainer/utils.h"
 #import "../LiveContainer/Tweaks/Tweaks.h"
 #import "../SideStoreSupport/XPCServer.h"
 #import "../LiveContainer/LivePlugInSupport/PrivateXPC.h"
 #import "../LiveContainer/LivePlugInSupport/LivePlugInServer.h"
 #import "../LiveContainer/LCSharedUtils.h"
+
+static int64_t LCGuestFootprintMB(void) {
+    task_vm_info_data_t info;
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&info, &count) != KERN_SUCCESS) return -1;
+    return (int64_t)(info.phys_footprint / 1048576);
+}
+
+extern size_t os_proc_available_memory(void);
+
+// Experiment: map memory owned by the host and touch every page.
+static void LCHandleShareMemory(xpc_object_t event, xpc_connection_t connection) {
+    xpc_object_t reply = xpc_dictionary_create_reply(event);
+    if (!reply) return;
+    xpc_object_t shmem = xpc_dictionary_get_value(event, "shmem");
+    int64_t before = LCGuestFootprintMB();
+    void *region = NULL;
+    size_t length = shmem ? LCXPCShmemMap(shmem, &region) : 0;
+    if (!length || !region) {
+        xpc_dictionary_set_string(reply, "error", "xpc_shared_memory_map failed");
+    } else {
+        int64_t mapped = LCGuestFootprintMB();
+        volatile unsigned char sum = 0;
+        for (size_t i = 0; i < length; i += 4096) sum += ((volatile unsigned char *)region)[i];
+        xpc_dictionary_set_int64(reply, "before", before);
+        xpc_dictionary_set_int64(reply, "mapped", mapped);
+        xpc_dictionary_set_int64(reply, "after", LCGuestFootprintMB());
+        xpc_dictionary_set_int64(reply, "available", (int64_t)(os_proc_available_memory() / 1048576));
+    }
+    xpc_connection_send_message(connection, reply);
+}
 
 @interface LivePlugInHandler : NSObject
 
@@ -93,6 +125,10 @@ static xpc_connection_t hostConnection;
     xpc_connection_set_event_handler(connection, ^(xpc_object_t event) {
         if (xpc_get_type(event) == XPC_TYPE_ERROR) {
             
+            return;
+        }
+        if (xpc_get_type(event) == XPC_TYPE_DICTIONARY && xpc_dictionary_get_int64(event, "cmd") == LCLivePlugInCommandShareMemory) {
+            LCHandleShareMemory(event, connection);
             return;
         }
         

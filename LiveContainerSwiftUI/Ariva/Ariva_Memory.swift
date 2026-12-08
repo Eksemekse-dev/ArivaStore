@@ -71,6 +71,8 @@ enum ArivaMemory {
 struct ArivaMemorySection: View {
     @State private var tick = 0
     @State private var confirm = false
+    @State private var shareResult: String?
+    @State private var sharing = false
 
     var body: some View {
         let _ = tick
@@ -80,6 +82,14 @@ struct ArivaMemorySection: View {
             LabeledContent("Do limitu zostało", value: "\(ArivaMemory.availableMB) MB")
             LabeledContent("Limit tego procesu (około)", value: "\(ArivaMemory.limitMB) MB")
             Button("Odśwież pomiar") { tick += 1 }
+            Button(sharing ? "Udostępnianie…" : "Udostępnij 1 GB aplikacji w oknie (eksperyment)") {
+                sharing = true
+                LCLivePlugIn.shareMemoryMB(1024) { text in
+                    DispatchQueue.main.async { shareResult = text; sharing = false }
+                }
+            }
+            .disabled(sharing)
+            if let shareResult { Text(shareResult).font(.footnote) }
             Button("Test RAM (zabije aplikację)", role: .destructive) { confirm = true }
         } header: {
             Text("Pamięć")

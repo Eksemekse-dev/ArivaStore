@@ -10,6 +10,15 @@
 #import "utils.h"
 #import <dlfcn.h>
 #import <signal.h>
+#import <mach/mach.h>
+#import <sys/mman.h>
+
+static int64_t LCFootprintMB(void) {
+    task_vm_info_data_t info;
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&info, &count) != KERN_SUCCESS) return -1;
+    return (int64_t)(info.phys_footprint / 1048576);
+}
 
 @interface LCLivePlugIn ()
 
@@ -62,6 +71,50 @@ static NSError *LCProcessError(NSString *description) {
         [pendingConnections removeObjectForKey:pid];
         [pendingRequests removeObjectForKey:pid];
     }
+}
+
++ (void)shareMemoryMB:(int)megabytes completion:(void (^)(NSString *))completion {
+    xpc_connection_t guest = nil;
+    for (LCLivePlugIn *process in launches.allValues) {
+        if (process.connection && !process.finished) guest = process.connection;
+    }
+    if (!guest) {
+        completion(@"No running multitask (LiveProcess) app. Open an app in a window first.");
+        return;
+    }
+    size_t length = (size_t)megabytes * 1048576;
+    void *region = mmap(NULL, length, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+    if (region == MAP_FAILED) {
+        completion(@"Host: mmap failed");
+        return;
+    }
+    // Host keeps the pages resident (random data, so compression cannot shrink them).
+    arc4random_buf(region, length);
+    int64_t hostBefore = LCFootprintMB();
+    xpc_object_t shmem = LCXPCShmemCreate(region, length);
+    if (!shmem) {
+        completion(@"Host: xpc_shared_memory_create failed");
+        return;
+    }
+    xpc_object_t message = xpc_dictionary_create(NULL, NULL, 0);
+    xpc_dictionary_set_int64(message, "cmd", LCLivePlugInCommandShareMemory);
+    xpc_dictionary_set_value(message, "shmem", shmem);
+    xpc_connection_send_message_with_reply(guest, message, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(xpc_object_t reply) {
+        if (xpc_get_type(reply) != XPC_TYPE_DICTIONARY) {
+            completion(@"Guest did not answer (it may not support the test or the connection was closed).");
+            return;
+        }
+        const char *error = xpc_dictionary_get_string(reply, "error");
+        if (error) {
+            completion([NSString stringWithFormat:@"Guest error: %s", error]);
+            return;
+        }
+        int64_t before = xpc_dictionary_get_int64(reply, "before");
+        int64_t mapped = xpc_dictionary_get_int64(reply, "mapped");
+        int64_t after = xpc_dictionary_get_int64(reply, "after");
+        int64_t avail = xpc_dictionary_get_int64(reply, "available");
+        completion([NSString stringWithFormat:@"Shared %d MB.\nHost (ArivaStore) footprint: %lld MB (after allocating).\nGuest footprint: %lld MB before, %lld MB after mapping, %lld MB after touching.\nGuest has %lld MB left to its limit.\nIf the guest rose by ~%d MB, shared memory is charged to it.", megabytes, hostBefore, before, mapped, after, avail, megabytes]);
+    });
 }
 
 + (void)startServer {
