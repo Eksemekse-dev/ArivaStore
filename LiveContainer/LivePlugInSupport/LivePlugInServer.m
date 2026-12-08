@@ -9,6 +9,7 @@
 #import "LCSharedUtils.h"
 #import "utils.h"
 #import <dlfcn.h>
+#import <objc/runtime.h>
 #import <signal.h>
 #import <mach/mach.h>
 #import <sys/mman.h>
@@ -73,13 +74,79 @@ static NSError *LCProcessError(NSString *description) {
     }
 }
 
+static NSMutableDictionary<NSNumber *, xpc_connection_t> *memoryPeers;
+static NSMutableSet *memoryAllPeers;
+static dispatch_source_t memorySource;
+static xpc_connection_t memoryListener;
+
++ (void)startMemoryChannel {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        memoryPeers = [NSMutableDictionary new];
+        memoryAllPeers = [NSMutableSet new];
+        NSString *appGroup = LCSharedUtils.appGroupID;
+        if (!appGroup.length) return;
+        mach_port_t service = MACH_PORT_NULL;
+        kern_return_t status = bootstrap_check_in(bootstrap_port, LCMemoryChannelServiceName(appGroup, getpid()).UTF8String, &service);
+        if (status != KERN_SUCCESS || !MACH_PORT_VALID(service)) return;
+        dispatch_queue_t queue = dispatch_queue_create("ariva.memchannel", DISPATCH_QUEUE_SERIAL);
+        xpc_connection_t memListener = xpc_connection_create(NULL, queue);
+        if (!memListener) return;
+        xpc_connection_set_event_handler(memListener, ^(xpc_object_t peer) {
+            if (xpc_get_type(peer) != XPC_TYPE_CONNECTION) return;
+            xpc_connection_set_target_queue(peer, queue);
+            @synchronized (memoryAllPeers) { [memoryAllPeers addObject:peer]; }
+            __weak xpc_connection_t weakPeer = peer;
+            xpc_connection_set_event_handler(peer, ^(xpc_object_t event) {
+                xpc_connection_t strongPeer = weakPeer;
+                if (!strongPeer) return;
+                NSNumber *pid = @(LCXPCConnectionGetPID(strongPeer));
+                if (xpc_get_type(event) == XPC_TYPE_ERROR) {
+                    @synchronized (memoryAllPeers) {
+                        if (memoryPeers[pid] == strongPeer) [memoryPeers removeObjectForKey:pid];
+                        [memoryAllPeers removeObject:strongPeer];
+                    }
+                    return;
+                }
+                if (xpc_get_type(event) == XPC_TYPE_DICTIONARY &&
+                    xpc_dictionary_get_int64(event, "cmd") == LCLivePlugInCommandMemoryHello && pid.intValue > 0) {
+                    @synchronized (memoryAllPeers) { memoryPeers[pid] = strongPeer; }
+                }
+            });
+            xpc_connection_resume(peer);
+        });
+        xpc_connection_resume(memListener);
+        xpc_endpoint_t endpoint = xpc_endpoint_create(memListener);
+        dispatch_source_t source = endpoint ? dispatch_source_create(DISPATCH_SOURCE_TYPE_MACH_RECV, service, 0, queue) : nil;
+        if (!source) return;
+        dispatch_source_set_event_handler(source, ^{ @autoreleasepool {
+            xpc_object_t request = nil;
+            if (xpc_pipe_receive(service, &request, 0) || !request || xpc_get_type(request) != XPC_TYPE_DICTIONARY) return;
+            xpc_object_t reply = xpc_dictionary_create_reply(request);
+            if (!reply) return;
+            audit_token_t audit = {{0}};
+            xpc_dictionary_get_audit_token(request, &audit);
+            if (audit.val[5] && xpc_dictionary_get_int64(request, "cmd") == LCLivePlugInCommandConnect) {
+                xpc_dictionary_set_value(reply, "listener", endpoint);
+            } else {
+                xpc_dictionary_set_string(reply, "error", "Invalid connection request");
+            }
+            xpc_pipe_routine_reply(reply);
+        } });
+        dispatch_resume(source);
+        memorySource = source;
+        memoryListener = memListener;
+    });
+}
+
 + (void)shareMemoryMB:(int)megabytes completion:(void (^)(NSString *))completion {
+    [self startMemoryChannel];
     xpc_connection_t guest = nil;
-    for (LCLivePlugIn *process in launches.allValues) {
-        if (process.connection && !process.finished) guest = process.connection;
+    @synchronized (memoryAllPeers) {
+        for (xpc_connection_t peer in memoryPeers.allValues) guest = peer;
     }
     if (!guest) {
-        completion(@"No running multitask (LiveProcess) app. Open an app in a window first.");
+        completion(@"No window app connected to the memory channel yet. Close the app, open it again in a window (with this ArivaStore version) and retry.");
         return;
     }
     size_t length = (size_t)megabytes * 1048576;

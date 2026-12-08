@@ -39,6 +39,7 @@ final class ArivaModel: ObservableObject {
             installed = apps
         }
         recoverSelfUpdate()
+        LCLivePlugIn.startMemoryChannel()
     }
 
     private func run(_ title: String, _ work: @escaping () async throws -> Void) {

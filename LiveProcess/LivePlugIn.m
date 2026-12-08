@@ -48,6 +48,50 @@ static void LCHandleShareMemory(xpc_object_t event, xpc_connection_t connection)
     xpc_connection_send_message(connection, reply);
 }
 
+static xpc_connection_t memoryChannel;
+
+/// Łączy się z kanałem pamięci ArivaStore (jeśli działa) i obsługuje polecenia, np. udostępnianie pamięci.
+void LCStartMemoryChannelClient(pid_t hostPID) {
+    NSString *appGroup = LCSharedUtils.appGroupID;
+    if (!appGroup.length || hostPID <= 0) return;
+    NSString *service = LCMemoryChannelServiceName(appGroup, hostPID);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        for (int attempt = 0; attempt < 120; attempt++) {
+            mach_port_t port = MACH_PORT_NULL;
+            if (bootstrap_look_up(bootstrap_port, service.UTF8String, &port) == KERN_SUCCESS && MACH_PORT_VALID(port)) {
+                xpc_object_t pipe = xpc_pipe_create_from_port(port, 0);
+                mach_port_deallocate(mach_task_self(), port);
+                xpc_object_t request = xpc_dictionary_create(NULL, NULL, 0);
+                xpc_dictionary_set_int64(request, "cmd", LCLivePlugInCommandConnect);
+                xpc_object_t reply = nil;
+                if (!xpc_pipe_routine(pipe, request, &reply) && reply && xpc_get_type(reply) == XPC_TYPE_DICTIONARY) {
+                    audit_token_t audit = {{0}};
+                    xpc_dictionary_get_audit_token(reply, &audit);
+                    xpc_object_t endpoint = xpc_dictionary_get_value(reply, "listener");
+                    if ((pid_t)audit.val[5] == hostPID && endpoint && xpc_get_type(endpoint) == XPC_TYPE_ENDPOINT) {
+                        dispatch_queue_t queue = dispatch_queue_create("ariva.memchannel.client", DISPATCH_QUEUE_SERIAL);
+                        xpc_connection_t connection = xpc_connection_create_from_endpoint(endpoint);
+                        memoryChannel = connection;
+                        xpc_connection_set_target_queue(connection, queue);
+                        xpc_connection_set_event_handler(connection, ^(xpc_object_t event) {
+                            if (xpc_get_type(event) == XPC_TYPE_DICTIONARY &&
+                                xpc_dictionary_get_int64(event, "cmd") == LCLivePlugInCommandShareMemory) {
+                                LCHandleShareMemory(event, connection);
+                            }
+                        });
+                        xpc_connection_resume(connection);
+                        xpc_object_t hello = xpc_dictionary_create(NULL, NULL, 0);
+                        xpc_dictionary_set_int64(hello, "cmd", LCLivePlugInCommandMemoryHello);
+                        xpc_connection_send_message(connection, hello);
+                        return;
+                    }
+                }
+            }
+            sleep(1);
+        }
+    });
+}
+
 @interface LivePlugInHandler : NSObject
 
 @end

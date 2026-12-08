@@ -123,6 +123,7 @@ static void* hook_dlopen(void* dyldApiInstancePtr, const char* path, int mode) {
     }
 }
 
+extern void LCStartMemoryChannelClient(pid_t hostPID);
 extern int LivePlugInMain(int argc, char *argv[], char *envp[], char *apple[]);
 // Extension entry point
 int NSExtensionMain(int argc, char *argv[], char *envp[], char *apple[]) {
@@ -139,6 +140,8 @@ int NSExtensionMain(int argc, char *argv[], char *envp[], char *apple[]) {
         return LivePlugInMain(argc, argv, envp, apple);
     }
     
+    LCStartMemoryChannelClient(expectedHostPID);
+
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wundeclared-selector"
     method_setImplementation(class_getInstanceMethod(NSClassFromString(@"NSXPCDecoder"), @selector(_validateAllowedClass:forKey:allowingInvocations:)), (IMP)hook_do_nothing);
