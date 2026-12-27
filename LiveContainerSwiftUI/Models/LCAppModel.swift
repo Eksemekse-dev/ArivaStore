@@ -397,6 +397,7 @@ class LCAppModel: ObservableObject, Hashable {
                                 continuation.resume()
                             }
                         }
+                        }
                     } catch {
                         LCUtils.appGroupUserDefault.removeObject(forKey: "LCArivaJITFullscreenUUID")
                         throw error
