@@ -195,11 +195,9 @@ impl GrandSlam {
         Ok(response_plist)
     }
 
-    // Scope the calling app identity to the SRP password exchange (`init`, `complete`),
-    // using ArivaStore's own name and bundle ID instead of impersonating Xcode globally.
     fn plist_headers(
         client_info: &AnisetteClientInfo,
-        body: &Dictionary,
+        _body: &Dictionary,
         additional_headers: Option<&HeaderMap>,
     ) -> Result<HeaderMap, Report> {
         let mut headers = Self::base_headers(client_info, false)?;
@@ -207,24 +205,6 @@ impl GrandSlam {
             for (name, value) in extra.iter() {
                 headers.insert(name.clone(), value.clone());
             }
-        }
-
-        let operation = body
-            .get("Request")
-            .and_then(plist::Value::as_dictionary)
-            .and_then(|request| request.get("o"))
-            .and_then(plist::Value::as_string);
-
-        if matches!(operation, Some("init" | "complete")) {
-            headers.insert(
-                "X-Apple-Client-App-Name",
-                HeaderValue::from_static("ArivaStore"),
-            );
-            headers.insert(
-                "X-Apple-I-Client-Bundle-Id",
-                HeaderValue::from_static("dev.eksemekse.arivastore"),
-            );
-            debug!("GrandSlam SRP request uses ArivaStore application identity");
         }
 
         Ok(headers)
@@ -253,6 +233,13 @@ impl GrandSlam {
         headers.insert(
             "X-Xcode-Version",
             HeaderValue::from_static("27.0 (27A5218g)"),
+        );
+        // Od 25.12.2026 Apple odrzuca (-20970) logowanie, które nie podaje nazwy aplikacji.
+        // Te same wartości co w cpd ("capp") i w innych narzędziach do sideloadingu.
+        headers.insert("X-Apple-Client-App-Name", HeaderValue::from_static("Xcode"));
+        headers.insert(
+            "X-Apple-I-Client-Bundle-Id",
+            HeaderValue::from_static("com.apple.dt.Xcode"),
         );
         headers.insert(
             "X-Apple-App-Info",
@@ -341,21 +328,14 @@ mod ariva_identity_tests {
     }
 
     #[test]
-    fn srp_uses_arivastore_identity_once() {
-        for operation in ["init", "complete"] {
+    fn requests_name_the_client_app_once() {
+        for operation in ["init", "complete", "apptokens"] {
             let headers = headers_for(operation);
             assert_eq!(headers.get_all("X-Apple-Client-App-Name").iter().count(), 1);
             assert_eq!(headers.get_all("X-Apple-I-Client-Bundle-Id").iter().count(), 1);
-            assert_eq!(headers["X-Apple-Client-App-Name"].to_str().unwrap(), "ArivaStore");
-            assert_eq!(headers["X-Apple-I-Client-Bundle-Id"].to_str().unwrap(), "dev.eksemekse.arivastore");
+            assert_eq!(headers["X-Apple-Client-App-Name"].to_str().unwrap(), "Xcode");
+            assert_eq!(headers["X-Apple-I-Client-Bundle-Id"].to_str().unwrap(), "com.apple.dt.Xcode");
             assert_eq!(headers["Connection"].to_str().unwrap(), "close");
         }
-    }
-
-    #[test]
-    fn token_request_omits_app_identity_override() {
-        let headers = headers_for("apptokens");
-        assert!(headers.get("X-Apple-Client-App-Name").is_none());
-        assert!(headers.get("X-Apple-I-Client-Bundle-Id").is_none());
     }
 }

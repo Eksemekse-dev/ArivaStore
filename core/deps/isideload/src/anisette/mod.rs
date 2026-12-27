@@ -75,6 +75,7 @@ impl AnisetteData {
 
         let mut cpd = plist!(dict {
             "bootstrap": "true",
+            "capp": "Xcode",
             "icscrec": "true",
             "loc": "en_US",
             "pbe": "false",
