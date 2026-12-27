@@ -33252,6 +33252,23 @@
           }
         }
       }
+    },
+    "lc.settings.port" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Port"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Port"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"
