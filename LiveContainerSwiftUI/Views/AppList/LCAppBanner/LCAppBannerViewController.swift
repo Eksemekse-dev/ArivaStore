@@ -92,6 +92,13 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
     }
 
     @objc private func runButtonTapped() {
+        // Only Ariva's built-in JIT gets a launch-mode picker. Other apps keep
+        // the original launch path and their existing multitasking behavior.
+        if ArivaJITEngine.launchWithBuiltIn {
+            presentJITLaunchModePicker()
+            return
+        }
+
         if #available(iOS 16.0, *),
            let currentDataFolder = configuration.model.uiSelectedContainer?.folderName,
            MultitaskManager.isUsing(container: currentDataFolder) {
@@ -110,6 +117,31 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
         Task { [weak self] in
             await self?.runApp()
         }
+    }
+
+    private func presentJITLaunchModePicker() {
+        let alert = UIAlertController(
+            title: "lc.appBanner.jitLaunchModeTitle".loc,
+            message: "lc.appBanner.jitLaunchModeMessage".loc,
+            preferredStyle: .actionSheet
+        )
+        alert.addAction(UIAlertAction(title: "lc.appBanner.run".loc, style: .default) { [weak self] _ in
+            Task { [weak self] in
+                await self?.runApp(multitask: false)
+            }
+        })
+        alert.addAction(UIAlertAction(title: "lc.appBanner.multitask".loc, style: .default) { [weak self] _ in
+            Task { [weak self] in
+                await self?.runApp(multitask: true)
+            }
+        })
+        alert.addAction(UIAlertAction(title: "lc.common.cancel".loc, style: .cancel))
+
+        if let popover = alert.popoverPresentationController {
+            popover.sourceView = bannerView.runControl
+            popover.sourceRect = bannerView.runControl.bounds
+        }
+        present(alert, animated: true)
     }
 
     private func runApp(multitask: Bool? = nil) async {
