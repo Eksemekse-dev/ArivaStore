@@ -40,7 +40,6 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
 
         preferredContentSize = CGSize(width: 0, height: LCAppBannerRootView.bannerHeight)
         bannerView.runControl.addTarget(self, action: #selector(runButtonTapped), for: .touchUpInside)
-        bannerView.multitaskControl.addTarget(self, action: #selector(multitaskButtonTapped), for: .touchUpInside)
         bannerView.addInteraction(UIContextMenuInteraction(delegate: self))
 
         let doubleTapGesture = UITapGestureRecognizer(target: self, action: #selector(bannerDoubleTapped))
@@ -114,13 +113,6 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
         }
     }
 
-    @objc private func multitaskButtonTapped() {
-        guard !configuration.model.uiClassicMode else { return }
-        Task { [weak self] in
-            await self?.runApp(multitask: true)
-        }
-    }
-
     private func runApp(multitask: Bool? = nil) async {
         if configuration.model.appInfo.isLocked && !DataManager.shared.model.isHiddenAppUnlocked {
             do {
@@ -167,17 +159,6 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
                 image: UIImage(systemName: "folder")
             ) { [weak self] _ in
                 self?.openDataFolder()
-            })
-        }
-
-        if #available(iOS 16.0, *), !model.uiClassicMode {
-            sectionChildren.append(UIAction(
-                title: "lc.appBanner.multitask".loc,
-                image: UIImage(systemName: "macwindow.badge.plus")
-            ) { [weak self] _ in
-                Task { [weak self] in
-                    await self?.runApp(multitask: true)
-                }
             })
         }
 
