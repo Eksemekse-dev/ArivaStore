@@ -384,19 +384,25 @@ class LCAppModel: ObservableObject, Hashable {
                     do {
                         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                             LCUtils.launchMultitaskGuestApp(appInfo.displayName()) { pidNumber, error in
-                            if let error {
-                                continuation.resume(throwing: error)
-                                return
+                                if let error {
+                                    continuation.resume(throwing: error)
+                                    return
+                                }
+
+                                guard let pidNumber else {
+                                    continuation.resume(throwing: "Nie udało się uzyskać PID aplikacji LiveProcess.")
+                                    return
+                                }
+
+                                Task { @MainActor in
+                                    ArivaJITSessions.shared.start(
+                                        "JIT: \(name)",
+                                        target: ["pid": pidNumber.intValue],
+                                        script: script
+                                    )
+                                    continuation.resume()
+                                }
                             }
-                            guard let pidNumber = pidNumber else {
-                                continuation.resume(throwing: "Nie udało się uzyskać PID aplikacji LiveProcess.")
-                                return
-                            }
-                            Task { @MainActor in
-                                ArivaJITSessions.shared.start("JIT: \(name)", target: ["pid": pidNumber.intValue], script: script)
-                                continuation.resume()
-                            }
-                        }
                         }
                     } catch {
                         LCUtils.appGroupUserDefault.removeObject(forKey: "LCArivaJITFullscreenUUID")
