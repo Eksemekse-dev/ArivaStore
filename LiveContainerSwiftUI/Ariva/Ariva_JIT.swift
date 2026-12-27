@@ -45,7 +45,8 @@ enum ArivaJITEngine {
     /// Przełącznik w zakładce „Aplikacje LC”.
     static var launchWithBuiltIn: Bool {
         guard #available(iOS 17.4, *) else { return false }
-        return UserDefaults.standard.bool(forKey: "arivaBuiltInJIT")
+        let defaults = UserDefaults.standard
+        return defaults.object(forKey: "arivaBuiltInJIT") as? Bool ?? true
     }
 
     static func load() throws -> Run {
