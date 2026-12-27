@@ -752,6 +752,8 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                     sharedModel.apps.removeAll { $0 == appToReplace }
                     sharedModel.apps.append(newAppModel)
                 }
+                appPendingJITPrompt = newAppModel
+                showJITInstallPrompt = true
 
             } else {
                 let newAppModel = LCAppModel(appInfo: finalNewApp, delegate: self)
