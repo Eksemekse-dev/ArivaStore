@@ -61,16 +61,16 @@ enum ArivaBackground {
         let work = Task { @MainActor in
             do {
                 let count = try await ArivaModel().refreshAllNow()
-                setStatus("odświeżono aplikacje: \(count)")
+                setStatus(arivaTr("odświeżono aplikacje: \(count)", "refreshed apps: \(count)"))
                 finish(true)
             } catch {
-                setStatus("błąd: \(error.localizedDescription)")
+                setStatus(arivaTr("błąd: \(error.localizedDescription)", "error: \(error.localizedDescription)"))
                 finish(false)
             }
         }
         task.expirationHandler = {
             work.cancel()
-            setStatus("przerwane przez system (za mało czasu)")
+            setStatus(arivaTr("przerwane przez system (za mało czasu)", "interrupted by system (out of time)"))
             finish(false)
         }
     }

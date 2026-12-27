@@ -254,7 +254,7 @@ class LCAppModel: ObservableObject, Hashable {
         if arivaJIT {
             try ArivaJITEngine.checkReady()
             guard classicMode == 0 else {
-                throw "Wbudowany JIT nie działa w trybie klasycznym tej aplikacji."
+                throw arivaTr("Wbudowany JIT nie działa w trybie klasycznym tej aplikacji.", "Built-in JIT does not work in classic mode for this app.")
             }
             // Keep LiveProcess running under the hood even on normal launch.
             // Normal JIT launch hides multitasking chrome and expands fullscreen;
@@ -386,9 +386,10 @@ class LCAppModel: ObservableObject, Hashable {
                             // Skrypt wybrany w zakładce JIT, potem przypisany do aplikacji, potem domyślny.
                             let assigned = self.jitLaunchScriptJs.flatMap { $0.isEmpty ? nil : ArivaJITScript.base64($0) }
                             let script = arivaScript ?? assigned ?? ArivaJITScript.selected
-                            let name = self.appInfo.displayName() ?? "aplikacja"
+                            let name = self.appInfo.displayName() ?? arivaTr("aplikacja", "app")
+                            let icon = self.appInfo.iconIsDarkIcon(false)
                             Task { @MainActor in
-                                ArivaJITSessions.shared.start("JIT: \(name)", target: ["pid": pidNumber.intValue], script: script)
+                                ArivaJITSessions.shared.start("JIT: \(name)", target: ["pid": pidNumber.intValue], script: script, appName: name, appIcon: icon, showOverlay: true)
                                 continuation.resume()
                             }
                             return

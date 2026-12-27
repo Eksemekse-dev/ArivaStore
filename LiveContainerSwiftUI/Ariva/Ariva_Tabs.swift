@@ -135,7 +135,7 @@ struct ArivaJITView: View {
                     .arivaField()
                 Button("JIT") {
                     let value = bundleID.trimmingCharacters(in: .whitespaces)
-                    sessions.start("JIT: \(value)", target: ["bundleID": value], script: .named(script))
+                    sessions.start("JIT: \(value)", target: ["bundleID": value], script: .named(script), appName: value, showOverlay: true)
                 }
                 .buttonStyle(ArivaPillStyle())
                 .disabled(!model.hasPairing || bundleID.trimmingCharacters(in: .whitespaces).isEmpty || sessions.active > 0)
@@ -235,7 +235,7 @@ struct ArivaJITView: View {
             .buttonStyle(ArivaPillStyle(filled: true, wide: true))
             .disabled(target == nil || !model.hasPairing)
             Button(model.tr("Przygotuj urządzenie", "Prepare device")) {
-                sessions.start(model.tr("Przygotowanie urządzenia", "Preparing device"), target: [:])
+                sessions.start(model.tr("Przygotowanie urządzenia", "Preparing device"), target: [:], showOverlay: false)
             }
             .buttonStyle(ArivaPillStyle(wide: true))
             .disabled(!model.hasPairing || sessions.active > 0)
@@ -275,7 +275,7 @@ struct ArivaJITView: View {
                 do { try await app.runApp(multitask: false, arivaScript: chosen, chromelessFullscreen: true) } catch { launchError = error.localizedDescription }
             }
         } else if let id = target.bundleID {
-            sessions.start("JIT: \(target.name)", target: ["bundleID": id], script: chosen)
+            sessions.start("JIT: \(target.name)", target: ["bundleID": id], script: chosen, appName: target.name, appIcon: target.icon, showOverlay: true)
         }
     }
 

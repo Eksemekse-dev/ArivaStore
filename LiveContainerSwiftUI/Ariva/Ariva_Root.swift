@@ -331,6 +331,7 @@ struct ArivaOverlays: ViewModifier {
 
 @available(iOS 16.0, *)
 struct ArivaP12ExportView: View {
+    @EnvironmentObject var model: ArivaModel
     let export: ArivaP12Export
     @Environment(\.dismiss) private var dismiss
 
@@ -339,22 +340,25 @@ struct ArivaP12ExportView: View {
             Form {
                 Section {
                     ShareLink(item: export.url) {
-                        Label("Zapisz / udostępnij ArivaStore.p12", systemImage: "square.and.arrow.up")
+                        Label(model.tr("Zapisz / udostępnij ArivaStore.p12", "Save / share ArivaStore.p12"), systemImage: "square.and.arrow.up")
                     }
                 } footer: {
-                    Text("Plik jest ważny, dopóki certyfikat nie wygaśnie lub nie zostanie unieważniony. Nie udostępniaj go nikomu: pozwala podpisywać aplikacje Twoim kontem.")
+                    Text(model.tr(
+                        "Plik jest ważny, dopóki certyfikat nie wygaśnie lub nie zostanie unieważniony. Nie udostępniaj go nikomu: pozwala podpisywać aplikacje Twoim kontem.",
+                        "This file stays valid until the certificate expires or is revoked. Do not share it with anyone: it allows signing apps with your account."
+                    ))
                 }
                 Section {
                     Text(export.password).font(.body.monospaced()).textSelection(.enabled)
-                    Button("Kopiuj hasło") { UIPasteboard.general.string = export.password }
+                    Button(model.tr("Kopiuj hasło", "Copy password")) { UIPasteboard.general.string = export.password }
                 } header: {
-                    Text("Hasło do pliku")
+                    Text(model.tr("Hasło do pliku", "File password"))
                 }
             }
-            .navigationTitle("Podpis .p12")
+            .navigationTitle(model.tr("Podpis .p12", "Signing .p12"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Gotowe") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button(model.tr("Gotowe", "Done")) { dismiss() } }
             }
         }
     }

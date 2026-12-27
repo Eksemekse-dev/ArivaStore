@@ -51,18 +51,18 @@ struct ArivaOptionsView: View {
                     Text(error).foregroundStyle(.red)
                 }
                 Section {
-                    TextField("Nazwa (puste = bez zmian)", text: $options.name)
-                    TextField("Bundle ID (puste = bez zmian)", text: $options.bundleID)
+                    TextField(model.tr("Nazwa (puste = bez zmian)", "Name (empty = unchanged)"), text: $options.name)
+                    TextField(model.tr("Bundle ID (puste = bez zmian)", "Bundle ID (empty = unchanged)"), text: $options.bundleID)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
                 } header: {
                     Text(item.title)
                 } footer: {
-                    Text("Inne Bundle ID instaluje osobną kopię i zużywa nowe App ID. Do podanego ID dopisywany jest identyfikator zespołu.")
+                    Text(model.tr("Inne Bundle ID instaluje osobną kopię i zużywa nowe App ID. Do podanego ID dopisywany jest identyfikator zespołu.", "A different Bundle ID installs a separate copy and uses a new App ID. Your team ID is appended to the entered ID."))
                 }
 
-                Section("Ikona") {
+                Section(model.tr("Ikona", "Icon")) {
                     if let preview {
                         Image(uiImage: preview)
                             .resizable()
@@ -70,36 +70,36 @@ struct ArivaOptionsView: View {
                             .frame(width: 64, height: 64)
                             .clipShape(RoundedRectangle(cornerRadius: 14))
                     }
-                    PhotosPicker("Wybierz ze zdjęć", selection: $photo, matching: .images)
+                    PhotosPicker(model.tr("Wybierz ze zdjęć", "Choose from Photos"), selection: $photo, matching: .images)
                 }
 
                 Section {
                     ForEach(options.dylibs, id: \.self) { Text($0) }
                         .onDelete { options.dylibs.remove(atOffsets: $0) }
-                    Button("Dodaj plik .dylib") { importing = true }
+                    Button(model.tr("Dodaj plik .dylib", "Add .dylib file")) { importing = true }
                 } header: {
-                    Text("Wstrzykiwanie")
+                    Text(model.tr("Wstrzykiwanie", "Injection"))
                 } footer: {
-                    Text("Dodawaj tylko biblioteki z zaufanego źródła: działają z pełnym dostępem do danych tej aplikacji. Tweaki wymagające jailbreaka nie zadziałają.")
+                    Text(model.tr("Dodawaj tylko biblioteki z zaufanego źródła: działają z pełnym dostępem do danych tej aplikacji. Tweaki wymagające jailbreaka nie zadziałają.", "Only add libraries from trusted sources: they run with full access to this app's data. Tweaks requiring a jailbreak will not work."))
                 }
 
                 Section {
-                    Toggle("Zwiększony limit pamięci", isOn: $options.increasedMemoryLimit)
-                    Toggle("Usuń rozszerzenia z IPA", isOn: Binding(
+                    Toggle(model.tr("Zwiększony limit pamięci", "Increased memory limit"), isOn: $options.increasedMemoryLimit)
+                    Toggle(model.tr("Usuń rozszerzenia z IPA", "Remove extensions from IPA"), isOn: Binding(
                         get: { options.removeExtensions ?? false },
                         set: { options.removeExtensions = $0 }))
                 } footer: {
-                    Text("Każde rozszerzenie (widżety, udostępnianie, Watch) zajmuje osobne App ID. Po usunięciu apka zużywa tylko jedno, ale te funkcje przestaną działać, a niektóre aplikacje mogą nie działać w pełni.")
+                    Text(model.tr("Każde rozszerzenie (widżety, udostępnianie, Watch) zajmuje osobne App ID. Po usunięciu apka zużywa tylko jedno, ale te funkcje przestaną działać, a niektóre aplikacje mogą nie działać w pełni.", "Each extension (widgets, share sheet, Watch) uses a separate App ID. Removing them keeps the app to one ID, but those features stop working and some apps may not function fully."))
                 }
             }
-            .navigationTitle("Instalacja")
+            .navigationTitle(model.tr("Instalacja", "Install"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Anuluj") { model.cancel(item) }
+                    Button(model.tr("Anuluj", "Cancel")) { model.cancel(item) }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Zainstaluj") {
+                    Button(model.tr("Zainstaluj", "Install")) {
                         var result = options
                         result.name = result.name.trimmingCharacters(in: .whitespaces)
                         result.bundleID = result.bundleID.trimmingCharacters(in: .whitespaces)
@@ -123,7 +123,7 @@ struct ArivaOptionsView: View {
     private func addDylib(_ url: URL) {
         let name = url.lastPathComponent
         guard url.pathExtension.lowercased() == "dylib" else {
-            error = "\(name) nie jest plikiem .dylib"
+            error = model.tr("\(name) nie jest plikiem .dylib", "\(name) is not a .dylib file")
             return
         }
         let scoped = url.startAccessingSecurityScopedResource()
@@ -142,7 +142,7 @@ struct ArivaOptionsView: View {
         do {
             guard let data = try await selected.loadTransferable(type: Data.self),
                   let image = UIImage(data: data) else {
-                throw ArivaCoreError(message: "Nie można odczytać obrazu.")
+                throw ArivaCoreError(message: model.tr("Nie można odczytać obrazu.", "Could not read image."))
             }
             try arivaWriteIcons(image, to: ArivaPaths.mods(item.ipa))
             preview = image

@@ -596,8 +596,9 @@ private struct ArivaInsideSheet: View {
                 }
                 HStack(spacing: 10) {
                     Button {
+                        dismiss()
                         Task {
-                            do { try await app.runApp(multitask: false, arivaScript: .named(script), chromelessFullscreen: true) } catch { self.error = error.localizedDescription }
+                            do { try await app.runApp(multitask: false, arivaScript: .named(script), chromelessFullscreen: true) } catch { model.message = error.localizedDescription }
                         }
                     } label: {
                         Label(model.tr("Aktywuj JIT", "Enable JIT"), systemImage: "bolt")
@@ -1130,27 +1131,29 @@ struct ArivaTargetChoiceView: View {
         NavigationStack {
             Form {
                 Section {
-                    Picker("Miejsce instalacji", selection: $toLiveContainer) {
-                        Text("Aplikacje LC").tag(true)
-                        Text("Na iPhonie").tag(false)
+                    Picker(model.tr("Miejsce instalacji", "Install destination"), selection: $toLiveContainer) {
+                        Text(model.tr("Aplikacje LC", "LC Apps")).tag(true)
+                        Text(model.tr("Na iPhonie", "On iPhone")).tag(false)
                     }
                     .pickerStyle(.segmented)
                 } header: {
                     Text(choice.title)
                 } footer: {
                     Text(toLiveContainer
-                         ? "Aplikacja trafi do zakładki „Aplikacje LC”. Nie zużywa limitu aplikacji Apple ID."
-                         : "Klasyczna instalacja na ekran główny iPhone'a przy użyciu certyfikatu Apple ID oraz LocalDevVPN.")
+                         ? model.tr("Aplikacja trafi do zakładki „Aplikacje LC”. Nie zużywa limitu aplikacji Apple ID.",
+                                    "The app will be added inside ArivaStore and won't use an Apple ID app slot.")
+                         : model.tr("Klasyczna instalacja na ekran główny iPhone'a przy użyciu certyfikatu Apple ID oraz LocalDevVPN.",
+                                    "Standard installation to the iPhone Home Screen using your Apple ID certificate and LocalDevVPN."))
                 }
             }
-            .navigationTitle("Gdzie zainstalować?")
+            .navigationTitle(model.tr("Gdzie zainstalować?", "Where to install?"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Anuluj") { model.cancelTargetChoice(choice) }
+                    Button(model.tr("Anuluj", "Cancel")) { model.cancelTargetChoice(choice) }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(toLiveContainer ? "Zainstaluj" : "Dalej") {
+                    Button(toLiveContainer ? model.tr("Zainstaluj", "Install") : model.tr("Dalej", "Next")) {
                         if toLiveContainer {
                             model.installInLiveContainer(choice)
                         } else {
@@ -1187,12 +1190,12 @@ struct ArivaCertificateView: View {
                     ForEach(request.certificates) { certificate in
                         Button { selected = certificate } label: {
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(certificate.machine ?? certificate.name ?? "Certyfikat")
+                                Text(certificate.machine ?? certificate.name ?? model.tr("Certyfikat", "Certificate"))
                                 Text("…\(String(certificate.serial.suffix(8)))")
                                     .font(.caption.monospaced())
                                     .foregroundStyle(.secondary)
                                 if isOwn(certificate) {
-                                    Text("Nim jest podpisana ArivaStore. Nie wybieraj go.")
+                                    Text(model.tr("Nim jest podpisana ArivaStore. Nie wybieraj go.", "ArivaStore is signed with this one. Do not select it."))
                                         .font(.caption.bold())
                                         .foregroundStyle(.red)
                                 }
@@ -1200,26 +1203,27 @@ struct ArivaCertificateView: View {
                         }
                     }
                 } header: {
-                    Text("Limit certyfikatów")
+                    Text(model.tr("Limit certyfikatów", "Certificate limit"))
                 } footer: {
-                    Text("Wybierz certyfikat do unieważnienia, aby zrobić miejsce na nowy. Aplikacje nim podpisane mogą przestać się otwierać, dopóki nie zainstalujesz ich ponownie.")
+                    Text(model.tr("Wybierz certyfikat do unieważnienia, aby zrobić miejsce na nowy. Aplikacje nim podpisane mogą przestać się otwierać, dopóki nie zainstalujesz ich ponownie.", "Choose a certificate to revoke to make room for a new one. Apps signed with it may stop opening until reinstalled."))
                 }
             }
-            .navigationTitle("Certyfikaty")
+            .navigationTitle(model.tr("Certyfikaty", "Certificates"))
             .toolbar {
-                Button("Anuluj") { reply(nil) }
+                Button(model.tr("Anuluj", "Cancel")) { reply(nil) }
             }
             .confirmationDialog(
-                "Unieważnić ten certyfikat?",
+                model.tr("Unieważnić ten certyfikat?", "Revoke this certificate?"),
                 isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } }),
                 titleVisibility: .visible,
                 presenting: selected
             ) { certificate in
-                Button("Unieważnij", role: .destructive) { reply(certificate.serial) }
+                Button(model.tr("Unieważnij", "Revoke"), role: .destructive) { reply(certificate.serial) }
             } message: { certificate in
                 Text(isOwn(certificate)
-                     ? "ArivaStore przestanie się otwierać i trzeba ją będzie zainstalować z komputera."
-                     : "Tej operacji nie można cofnąć.")
+                     ? model.tr("ArivaStore przestanie się otwierać i trzeba ją będzie zainstalować z komputera.",
+                                "ArivaStore will stop opening and will need to be reinstalled from a computer.")
+                     : model.tr("Tej operacji nie można cofnąć.", "This action cannot be undone."))
             }
         }
         .interactiveDismissDisabled()
@@ -1243,28 +1247,28 @@ struct ArivaTwoFactorView: View {
                 if let error = request.params.lastError {
                     Text(error).foregroundStyle(.red)
                 }
-                Section("Kod weryfikacyjny") {
+                Section(model.tr("Kod weryfikacyjny", "Verification code")) {
                     TextField("000000", text: $code)
                         .keyboardType(.numberPad)
                         .textContentType(.oneTimeCode)
-                    Button("Potwierdź") { reply(.code(code.trimmingCharacters(in: .whitespaces))) }
+                    Button(model.tr("Potwierdź", "Confirm")) { reply(.code(code.trimmingCharacters(in: .whitespaces))) }
                         .disabled(code.isEmpty)
                 }
-                Section("Nie dostałeś kodu?") {
+                Section(model.tr("Nie dostałeś kodu?", "Didn't get a code?")) {
                     if !request.params.unknown {
-                        Button("Wyślij ponownie") { reply(.resend) }
+                        Button(model.tr("Wyślij ponownie", "Resend code")) { reply(.resend) }
                     }
                     if request.params.sms || request.params.unknown {
-                        Button("Wyślij na moje urządzenia Apple") { reply(.devices) }
+                        Button(model.tr("Wyślij na moje urządzenia Apple", "Send to my Apple devices")) { reply(.devices) }
                     }
                     ForEach(request.params.numbers) { number in
-                        Button("SMS na \(number.numberWithDialCode)") { reply(.sms(number.id)) }
+                        Button(model.tr("SMS na \(number.numberWithDialCode)", "SMS to \(number.numberWithDialCode)")) { reply(.sms(number.id)) }
                     }
                 }
             }
-            .navigationTitle("Weryfikacja")
+            .navigationTitle(model.tr("Weryfikacja", "Verification"))
             .toolbar {
-                Button("Anuluj") { reply(.abort) }
+                Button(model.tr("Anuluj", "Cancel")) { reply(.abort) }
             }
         }
         .interactiveDismissDisabled()

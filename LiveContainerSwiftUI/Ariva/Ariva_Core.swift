@@ -128,11 +128,11 @@ enum ArivaCore {
     }
 
     private static func decode<T: Decodable>(_ pointer: UnsafeMutablePointer<CChar>?) throws -> T {
-        guard let pointer else { throw ArivaCoreError(message: "Brak odpowiedzi rdzenia") }
+        guard let pointer else { throw ArivaCoreError(message: arivaTr("Brak odpowiedzi rdzenia", "No response from core")) }
         defer { ariva_free(pointer) }
         let envelope = try JSONDecoder().decode(Envelope<T>.self, from: Data(String(cString: pointer).utf8))
         if let ok = envelope.ok { return ok }
-        throw ArivaCoreError(message: envelope.error ?? "Nieznany błąd")
+        throw ArivaCoreError(message: envelope.error ?? arivaTr("Nieznany błąd", "Unknown error"))
     }
 
     private static func json(_ object: [String: Any]) throws -> String {

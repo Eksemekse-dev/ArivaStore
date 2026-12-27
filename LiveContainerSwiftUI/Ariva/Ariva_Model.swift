@@ -2,6 +2,10 @@ import Darwin
 import SwiftUI
 import UIKit
 
+func arivaTr(_ pl: String, _ en: String) -> String {
+    (UserDefaults.standard.string(forKey: "arivaLanguage") ?? "en") == "en" ? en : pl
+}
+
 enum ArivaDeviceInstallState: String {
     case unknown
     case verified
@@ -22,7 +26,7 @@ final class ArivaModel: ObservableObject {
     @AppStorage("arivaAccentHex") var accentHex = "#0A84FF"
     @AppStorage("arivaGlassIntensity") var glassIntensity = "standard"
     @AppStorage("arivaColorSchemeMode") var colorSchemeMode = "system"
-    @AppStorage("arivaLanguage") var language = "pl"
+    @AppStorage("arivaLanguage") var language = "en"
 
     @Published var deviceAppVerification: [String: ArivaDeviceInstallState] = [:]
     @Published var lastVerifiedAt: Date?
@@ -130,7 +134,7 @@ final class ArivaModel: ObservableObject {
     // MARK: Konto
 
     func login(password: String) {
-        run("Logowanie…") { try await self.signIn(password: password) }
+        run(tr("Logowanie…", "Signing in…")) { try await self.signIn(password: password) }
     }
 
     private func signIn(password: String) async throws {
@@ -150,7 +154,7 @@ final class ArivaModel: ObservableObject {
     }
 
     func logout() {
-        run("Wylogowywanie…") {
+        run(tr("Wylogowywanie…", "Signing out…")) {
             await ArivaCore.logout()
             ArivaKeychain.delete()
             self.teamID = nil
@@ -179,11 +183,11 @@ final class ArivaModel: ObservableObject {
     private func fetchP12() async throws -> (data: Data, password: String) {
         if teamID == nil {
             guard let password = ArivaKeychain.load(), !email.isEmpty else {
-                throw ArivaCoreError(message: "Najpierw zaloguj się na Apple ID: zakładka Ariva → Ustawienia.")
+                throw ArivaCoreError(message: tr("Najpierw zaloguj się na Apple ID w Ustawieniach.", "Sign in with your Apple ID in Settings first."))
             }
-            busy = "Logowanie…"
+            busy = tr("Logowanie…", "Signing in…")
             try await signIn(password: password)
-            busy = "Pobieranie certyfikatu…"
+            busy = tr("Pobieranie certyfikatu…", "Fetching certificate…")
         }
         let certificate = try await ArivaCore.exportCertificate { choice in
             Task { @MainActor in self.certificateChoice = choice }
@@ -193,7 +197,7 @@ final class ArivaModel: ObservableObject {
         while index < certificate.p12_hex.endIndex {
             let next = certificate.p12_hex.index(index, offsetBy: 2)
             guard let byte = UInt8(certificate.p12_hex[index..<next], radix: 16) else {
-                throw ArivaCoreError(message: "Uszkodzone dane certyfikatu.")
+                throw ArivaCoreError(message: tr("Uszkodzone dane certyfikatu.", "Corrupted certificate data."))
             }
             data.append(byte)
             index = next
@@ -203,7 +207,7 @@ final class ArivaModel: ObservableObject {
 
     /// Zapisuje podpis do pliku .p12 i pokazuje okno z udostępnianiem oraz hasłem.
     func exportP12() {
-        run("Pobieranie certyfikatu…") {
+        run(tr("Pobieranie certyfikatu…", "Fetching certificate…")) {
             let (data, password) = try await self.fetchP12()
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("ArivaStore.p12")
             try data.write(to: url, options: .atomic)
@@ -213,27 +217,27 @@ final class ArivaModel: ObservableObject {
 
     /// Ustawia w LiveContainer ten sam certyfikat, którym ArivaStore podpisuje aplikacje.
     func importCertificateFromAriva() {
-        run("Pobieranie certyfikatu…") {
+        run(tr("Pobieranie certyfikatu…", "Fetching certificate…")) {
             let (data, password) = try await self.fetchP12()
 
             guard let team = LCUtils.getCertTeamId(withKeyData: data, password: password) else {
-                throw ArivaCoreError(message: "LiveContainer nie potrafi odczytać tego certyfikatu.")
+                throw ArivaCoreError(message: tr("LiveContainer nie potrafi odczytać tego certyfikatu.", "LiveContainer cannot read this certificate."))
             }
             guard team == LCSharedUtils.teamIdentifier() else {
-                throw ArivaCoreError(message: "Certyfikat należy do zespołu \(team), a ArivaStore jest podpisana innym. Zaloguj się tym Apple ID, którym ją zainstalowano.")
+                throw ArivaCoreError(message: tr("Certyfikat należy do zespołu \(team), a ArivaStore jest podpisana innym. Zaloguj się tym Apple ID, którym ją zainstalowano.", "This certificate belongs to team \(team), while ArivaStore is signed by a different one. Sign in with the Apple ID used to install it."))
             }
             LCUtils.appGroupUserDefault.set(data, forKey: "LCCertificateData")
             LCUtils.appGroupUserDefault.set(password, forKey: "LCCertificatePassword")
             LCUtils.appGroupUserDefault.set(Date(), forKey: "LCCertificateUpdateDate")
             UserDefaults.standard.set(LCSharedUtils.appGroupID(), forKey: "LCAppGroupID")
-            self.message = "Podpis zaimportowany do LiveContainer."
+            self.message = tr("Podpis zaimportowany do LiveContainer.", "Signing certificate imported into LiveContainer.")
         }
     }
 
     // MARK: Urządzenie
 
     private func deviceRequest() throws -> [String: Any] {
-        guard hasPairing else { throw ArivaCoreError(message: "Zaimportuj plik parowania w Ustawieniach.") }
+        guard hasPairing else { throw ArivaCoreError(message: tr("Zaimportuj plik parowania w Ustawieniach.", "Import a pairing file in Settings first.")) }
         return [
             "pairing_path": ArivaPaths.pairing.path,
             "device_ip": deviceIP,
@@ -266,9 +270,9 @@ final class ArivaModel: ObservableObject {
     }
 
     func testDevice() {
-        run("Łączenie z urządzeniem…") {
+        run(tr("Łączenie z urządzeniem…", "Connecting to device…")) {
             let info = try await ArivaCore.checkDevice(try self.deviceRequest())
-            self.message = "Połączono: \(info.name)"
+            self.message = tr("Połączono: \(info.name)", "Connected: \(info.name)")
         }
     }
 
@@ -277,7 +281,7 @@ final class ArivaModel: ObservableObject {
     func addSource(_ text: String) {
         guard let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
               url.scheme == "https" else {
-            message = "Adres źródła musi zaczynać się od https://"
+            message = tr("Adres źródła musi zaczynać się od https://", "Source URL must start with https://")
             return
         }
         guard !sources.contains(url) else { return }
@@ -292,12 +296,24 @@ final class ArivaModel: ObservableObject {
 
     func reload() async {
         for url in sources {
+            if Task.isCancelled { return }
             do {
                 let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
                 let (data, _) = try await URLSession.shared.data(for: request)
+                if Task.isCancelled { return }
                 catalogs[url] = try JSONDecoder().decode(ArivaSource.self, from: data)
+            } catch is CancellationError {
+                return
+            } catch let urlError as URLError where urlError.code == .cancelled {
+                return
             } catch {
-                message = "Źródło \(url.host ?? url.absoluteString): \(error.localizedDescription)"
+                let nsError = error as NSError
+                if Task.isCancelled || (nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled) {
+                    return
+                }
+                let sourceName = url.host ?? url.absoluteString
+                message = tr("Źródło \(sourceName): \(error.localizedDescription)",
+                             "Source \(sourceName): \(error.localizedDescription)")
             }
         }
     }
@@ -306,10 +322,10 @@ final class ArivaModel: ObservableObject {
 
     func install(_ app: ArivaStoreApp) {
         guard let url = app.latestURL, url.scheme == "https" else {
-            message = "Ta aplikacja nie ma adresu pobierania https."
+            message = tr("Ta aplikacja nie ma adresu pobierania https.", "This app does not have an https download URL.")
             return
         }
-        run("Pobieranie \(app.name)…") {
+        run(tr("Pobieranie \(app.name)…", "Downloading \(app.name)…")) {
             let (temp, _) = try await URLSession.shared.download(from: url)
             let ipa = UUID().uuidString + ".ipa"
             try FileManager.default.moveItem(at: temp, to: ArivaPaths.ipas.appendingPathComponent(ipa))
@@ -324,14 +340,14 @@ final class ArivaModel: ObservableObject {
     func installURL(_ text: String) {
         guard let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
               url.scheme == "https" else {
-            message = "Adres musi zaczynać się od https://"
+            message = tr("Adres musi zaczynać się od https://", "URL must start with https://")
             return
         }
         let title = url.deletingPathExtension().lastPathComponent
-        run("Pobieranie \(title)…") {
+        run(tr("Pobieranie \(title)…", "Downloading \(title)…")) {
             let (temp, response) = try await URLSession.shared.download(from: url)
             guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-                throw ArivaCoreError(message: "Serwer nie zwrócił pliku.")
+                throw ArivaCoreError(message: tr("Serwer nie zwrócił pliku.", "The server did not return a file."))
             }
             let ipa = UUID().uuidString + ".ipa"
             try FileManager.default.moveItem(at: temp, to: ArivaPaths.ipas.appendingPathComponent(ipa))
@@ -377,7 +393,7 @@ final class ArivaModel: ObservableObject {
             try FileManager.default.copyItem(at: source, to: handoff)
             ArivaPaths.remove(ipa: choice.ipa)
             guard let handoffToLiveContainer else {
-                throw ArivaCoreError(message: "Silnik LiveContainer nie jest gotowy.")
+                throw ArivaCoreError(message: tr("Silnik LiveContainer nie jest gotowy.", "The LiveContainer engine is not ready."))
             }
             handoffToLiveContainer(handoff)
         } catch {
@@ -392,7 +408,7 @@ final class ArivaModel: ObservableObject {
 
     func confirm(_ item: ArivaPendingInstall, options: ArivaInstallOptions) {
         pending = nil
-        run("Instalowanie \(item.title)…") {
+        run(tr("Instalowanie \(item.title)…", "Installing \(item.title)…")) {
             try await self.sideload(ipa: item.ipa, title: item.title, options: options)
         }
     }
@@ -424,7 +440,7 @@ final class ArivaModel: ObservableObject {
 
     func refreshAll() {
         guard !installed.isEmpty else { return }
-        run("Odświeżanie…") { _ = try await self.refreshAllNow() }
+        run(tr("Odświeżanie…", "Refreshing…")) { _ = try await self.refreshAllNow() }
     }
 
     private func checkSingleAppOnDevice(bundleID: String) async throws -> ArivaDeviceInstallState {
@@ -503,7 +519,7 @@ final class ArivaModel: ObservableObject {
         let name = "ArivaStore"
         let options = installed.first { $0.bundleID == Bundle.main.bundleIdentifier }?.options
             ?? ArivaInstallOptions(increasedMemoryLimit: increasedMemoryLimit)
-        run("Podpisywanie \(name) od nowa…") {
+        run(tr("Podpisywanie \(name) od nowa…", "Re-signing \(name)…")) {
             try await self.sideload(ipa: "self", title: name, options: options)
         }
     }
@@ -512,7 +528,7 @@ final class ArivaModel: ObservableObject {
     @Published var deviceApps: [ArivaCore.DeviceApp] = []
 
     func loadDeviceApps() {
-        run("Wczytywanie aplikacji z iPhone'a…") {
+        run(tr("Wczytywanie aplikacji z iPhone'a…", "Loading apps from iPhone…")) {
             self.deviceApps = try await ArivaCore.listApps(try self.deviceRequest())
         }
     }
@@ -525,13 +541,13 @@ final class ArivaModel: ObservableObject {
 
         if teamID == nil {
             guard let password = ArivaKeychain.load(), !email.isEmpty else {
-                throw ArivaCoreError(message: "Zaloguj się na Apple ID w Ustawieniach.")
+                throw ArivaCoreError(message: tr("Zaloguj się na Apple ID w Ustawieniach.", "Sign in with your Apple ID in Settings."))
             }
-            busy = "Logowanie…"
+            busy = tr("Logowanie…", "Signing in…")
             try await signIn(password: password)
         }
 
-        busy = refreshOnly ? "Odświeżanie \(title)…" : "Instalowanie \(title)…"
+        busy = refreshOnly ? tr("Odświeżanie \(title)…", "Refreshing \(title)…") : tr("Instalowanie \(title)…", "Installing \(title)…")
         progress = 0
         var request = try deviceRequest()
         request["ipa_path"] = file.path
@@ -575,7 +591,7 @@ final class ArivaModel: ObservableObject {
         keep = true
         try save(record)
         if options.increasedMemoryLimit && result.memory_limit != true {
-            message = "Zainstalowano, ale Apple nie przyznało zwiększonego limitu pamięci."
+            message = tr("Zainstalowano, ale Apple nie przyznało zwiększonego limitu pamięci.", "Installed, but Apple did not grant the increased memory limit entitlement.")
         }
     }
 
