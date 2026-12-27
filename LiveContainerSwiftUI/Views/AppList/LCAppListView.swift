@@ -227,7 +227,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                                     Task{ await startInstallFromUrl() }
                                 })
                             } label: {
-                                Label("add", systemImage: "plus")
+                                Label("lc.common.add".loc, systemImage: "plus")
                             }
                             
                         } else {
@@ -245,7 +245,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
 
                         }
                     } else {
-                        Button("Help", systemImage: "questionmark") {
+                        Button("lc.common.help".loc, systemImage: "questionmark") {
                             helpPresent = true
                         }
                     }
@@ -282,7 +282,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                             }
                         }
                     } label: {
-                        Label("Sort by", systemImage: "line.3.horizontal.decrease.circle")
+                        Label("lc.appList.sortBy".loc, systemImage: "line.3.horizontal.decrease.circle")
                     }
                 }
             }
