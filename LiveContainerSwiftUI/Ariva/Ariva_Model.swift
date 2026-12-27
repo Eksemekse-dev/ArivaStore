@@ -2,6 +2,13 @@ import Darwin
 import SwiftUI
 import UIKit
 
+enum ArivaDeviceInstallState: String {
+    case unknown
+    case verified
+    case notInstalled
+    case mismatch
+}
+
 @MainActor
 final class ArivaModel: ObservableObject {
     @AppStorage("email") var email = ""
@@ -12,6 +19,69 @@ final class ArivaModel: ObservableObject {
     @AppStorage("rpPort") var rpPort = 49152
     @AppStorage("sources") private var sourceList = ""
     @AppStorage("increasedMemoryLimit") var increasedMemoryLimit = true
+    @AppStorage("arivaAccentHex") var accentHex = "#0A84FF"
+    @AppStorage("arivaGlassIntensity") var glassIntensity = "standard"
+    @AppStorage("arivaColorSchemeMode") var colorSchemeMode = "system"
+    @AppStorage("arivaLanguage") var language = "pl"
+
+    @Published var deviceAppVerification: [String: ArivaDeviceInstallState] = [:]
+    @Published var lastVerifiedAt: Date?
+    @Published var isVerifyingDeviceApps = false
+
+    var isEnglish: Bool { language == "en" }
+
+    func tr(_ pl: String, _ en: String) -> String {
+        isEnglish ? en : pl
+    }
+
+    var preferredColorScheme: ColorScheme? {
+        switch colorSchemeMode {
+        case "light": return .light
+        case "dark": return .dark
+        default: return nil
+        }
+    }
+
+    var accentColor: Color {
+        Color(arivaHex: accentHex)
+    }
+
+    var glassOpacityLight: Double {
+        switch glassIntensity {
+        case "subtle": return 0.78
+        case "deep": return 0.50
+        default: return 0.64
+        }
+    }
+
+    var glassOpacityDark: Double {
+        switch glassIntensity {
+        case "subtle": return 0.70
+        case "deep": return 0.42
+        default: return 0.55
+        }
+    }
+
+    func toggleDarkMode(currentScheme: ColorScheme) {
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
+            if colorSchemeMode == "dark" {
+                colorSchemeMode = "light"
+            } else if colorSchemeMode == "light" {
+                colorSchemeMode = "dark"
+            } else {
+                colorSchemeMode = currentScheme == .dark ? "light" : "dark"
+            }
+        }
+    }
+
+    func installState(for bundleID: String) -> ArivaDeviceInstallState {
+        deviceAppVerification[bundleID] ?? .unknown
+    }
+
+    func isRefreshAllowed(for app: ArivaInstalledApp) -> Bool {
+        let state = installState(for: app.bundleID)
+        return state == .unknown || state == .verified
+    }
 
     @Published var catalogs: [URL: ArivaSource] = [:]
     @Published var installed: [ArivaInstalledApp] = []
@@ -316,7 +386,22 @@ final class ArivaModel: ObservableObject {
     }
 
     func refresh(_ app: ArivaInstalledApp) {
-        run("Odświeżanie \(app.name)…") {
+        let currentState = installState(for: app.bundleID)
+        guard currentState == .unknown || currentState == .verified else {
+            message = tr(
+                "Nie odświeżono \(app.name) — aplikacja jest odinstalowana lub get-task-allow nie pasuje.",
+                "Skipped \(app.name) — app is uninstalled or get-task-allow does not match."
+            )
+            return
+        }
+        run(tr("Odświeżanie \(app.name)…", "Refreshing \(app.name)…")) {
+            let liveState = try await self.checkSingleAppOnDevice(bundleID: app.bundleID)
+            if liveState != .verified && liveState != .unknown {
+                throw ArivaCoreError(message: self.tr(
+                    "\(app.name) jest odinstalowana lub brakuje get-task-allow — odświeżanie zablokowane.",
+                    "\(app.name) is uninstalled or missing get-task-allow — refresh blocked."
+                ))
+            }
             try await self.sideload(ipa: app.ipa, title: app.name, options: self.options(for: app), refreshOnly: true)
         }
     }
@@ -326,14 +411,72 @@ final class ArivaModel: ObservableObject {
         run("Odświeżanie…") { _ = try await self.refreshAllNow() }
     }
 
+    private func checkSingleAppOnDevice(bundleID: String) async throws -> ArivaDeviceInstallState {
+        guard hasPairing else { return .unknown }
+        let apps = try await ArivaCore.listApps(try deviceRequest())
+        deviceApps = apps
+        applyVerification(from: apps)
+        return installState(for: bundleID)
+    }
+
+    private func applyVerification(from apps: [ArivaCore.DeviceApp]) {
+        var map: [String: ArivaDeviceInstallState] = [:]
+        let byID = Dictionary(apps.map { ($0.bundle_id, $0) }, uniquingKeysWith: { first, _ in first })
+        for record in installed {
+            if let live = byID[record.bundleID] {
+                map[record.bundleID] = live.debuggable ? .verified : .mismatch
+            } else {
+                map[record.bundleID] = .notInstalled
+            }
+        }
+        deviceAppVerification = map
+        lastVerifiedAt = Date()
+    }
+
+    func verifyInstalledOnDevice() {
+        guard hasPairing else {
+            message = tr(
+                "Zaimportuj plik parowania RPPairing w Ustawieniach.",
+                "Import an RPPairing file in Settings first."
+            )
+            return
+        }
+        isVerifyingDeviceApps = true
+        run(tr("Sprawdzanie get-task-allow…", "Checking get-task-allow…")) {
+            defer { self.isVerifyingDeviceApps = false }
+            let apps = try await ArivaCore.listApps(try self.deviceRequest())
+            self.deviceApps = apps
+            self.applyVerification(from: apps)
+            let ok = self.installed.filter { self.installState(for: $0.bundleID) == .verified }.count
+            let bad = self.installed.count - ok
+            self.message = self.tr(
+                "Sprawdzono na iPhonie (get-task-allow): \(ok) zgodnych, \(bad) odinstalowanych lub niezgodnych.",
+                "iPhone check (get-task-allow): \(ok) verified, \(bad) uninstalled or mismatched."
+            )
+        }
+    }
+
     /// Odświeża podpisy wszystkich aplikacji i czeka na wynik (używane też przez Skróty).
     /// Zwraca liczbę odświeżonych aplikacji. ArivaStore na końcu, bo jej odświeżenie może ją zrestartować.
     func refreshAllNow() async throws -> Int {
         let own = Bundle.main.bundleIdentifier
-        let apps = installed.filter { $0.bundleID != own } + installed.filter { $0.bundleID == own }
+        if hasPairing {
+            let liveApps = try await ArivaCore.listApps(try deviceRequest())
+            deviceApps = liveApps
+            applyVerification(from: liveApps)
+        }
+        let eligible = installed.filter { isRefreshAllowed(for: $0) }
+        let skipped = installed.count - eligible.count
+        let apps = eligible.filter { $0.bundleID != own } + eligible.filter { $0.bundleID == own }
         defer { busy = nil; progress = nil }
         for app in apps {
             try await sideload(ipa: app.ipa, title: app.name, options: options(for: app), refreshOnly: true)
+        }
+        if skipped > 0 {
+            message = tr(
+                "Odświeżono \(apps.count) zgodnych aplikacji. Pominięto \(skipped) (odinstalowana lub brak get-task-allow).",
+                "Refreshed \(apps.count) verified app(s). Skipped \(skipped) (uninstalled or missing get-task-allow)."
+            )
         }
         return apps.count
     }

@@ -1,106 +1,1054 @@
-import Darwin
 import SwiftUI
 import UniformTypeIdentifiers
+
+/// Ikona aplikacji: obraz z silnika, adres ze źródła albo pierwsza litera nazwy.
+struct ArivaIcon: View {
+    var image: UIImage? = nil
+    var url: URL? = nil
+    let name: String
+    let size: CGFloat
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                AsyncImage(url: url) { $0.resizable().scaledToFill() } placeholder: {
+                    Color.secondary.opacity(0.25)
+                        .overlay { Text(String(name.prefix(1))).font(.system(size: size * 0.42, weight: .bold)).foregroundColor(.white) }
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: size * 0.23, style: .continuous))
+    }
+}
+
+// MARK: - Sklep
 
 @available(iOS 16.0, *)
 struct ArivaStoreView: View {
     @EnvironmentObject var model: ArivaModel
     @State private var adding = false
+    @State private var importing = false
     @State private var address = ""
+    @State private var query = ""
+    @State private var filter = ""
+    @State private var detail: ArivaStoreApp?
+
+    private var visibleSources: [URL] {
+        model.sources.filter { filter.isEmpty || $0.absoluteString == filter }
+    }
+
+    private func apps(_ url: URL) -> [ArivaStoreApp] {
+        let all = model.catalogs[url]?.apps ?? []
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return all }
+        return all.filter {
+            $0.name.localizedCaseInsensitiveContains(q) || ($0.developerName ?? "").localizedCaseInsensitiveContains(q)
+        }
+    }
+
+    private func name(_ url: URL) -> String {
+        model.catalogs[url]?.name ?? url.host ?? url.absoluteString
+    }
+
+    private var sourceOptions: [(value: String, title: String, icon: String?)] {
+        var options: [(value: String, title: String, icon: String?)] = []
+        options.append((value: "", title: model.tr("Wszystkie", "All"), icon: nil))
+        for url in model.sources {
+            options.append((value: url.absoluteString, title: name(url), icon: nil))
+        }
+        return options
+    }
 
     var body: some View {
-        NavigationStack {
-            List {
-                if model.sources.isEmpty {
-                    Text("Dodaj źródło przyciskiem +, aby zobaczyć aplikacje lub zainstaluj plik w zakładce „Instaluj IPA”.")
-                        .foregroundStyle(.secondary)
+        ArivaScreen {
+            ArivaTitle(title: model.tr("Odkrywaj", "Discover"),
+                       subtitle: model.tr("Jedno miejsce na źródła aplikacji, pliki .ipa i natychmiastowy start z JIT.",
+                                          "One place for app sources, .ipa files and instant JIT launch."))
+            HStack(spacing: 10) {
+                Button { importing = true } label: {
+                    Label(model.tr("Plik .ipa", ".ipa file"), systemImage: "square.and.arrow.up")
                 }
-                ForEach(model.sources, id: \.self) { url in
-                    Section {
-                        ForEach(model.catalogs[url]?.apps ?? []) { app in
-                            NavigationLink { ArivaAppDetailView(app: app) } label: { ArivaAppRow(app: app) }
+                .buttonStyle(ArivaPillStyle())
+                Button { Task { await model.reload() } } label: { Image(systemName: "arrow.triangle.2.circlepath") }
+                    .buttonStyle(ArivaPillStyle())
+                    .accessibilityLabel(model.tr("Odśwież źródła", "Reload sources"))
+                Button { adding = true } label: { Label(model.tr("Dodaj źródło", "Add source"), systemImage: "plus") }
+                    .buttonStyle(ArivaPillStyle(filled: true))
+                Spacer(minLength: 0)
+            }
+
+            if let featured = model.sources.compactMap({ model.catalogs[$0]?.apps.first }).first, query.isEmpty {
+                hero(featured)
+            }
+
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundColor(.arivaMuted)
+                TextField(model.tr("Szukaj aplikacji lub dewelopera…", "Search apps or developers…"), text: $query)
+                    .autocorrectionDisabled()
+            }
+            .padding(.horizontal, 18)
+            .frame(minHeight: 50)
+            .arivaGlass(25)
+
+            if model.sources.count > 1 {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    ArivaSegments(options: sourceOptions, selection: $filter)
+                }
+            }
+
+            if model.sources.isEmpty {
+                Text(model.tr("Nie masz jeszcze żadnego źródła. Dodaj je przyciskiem powyżej albo zainstaluj własny plik .ipa.",
+                              "You have no sources yet. Add one above or install your own .ipa file."))
+                    .font(.system(size: 14)).foregroundColor(.arivaMuted)
+                    .arivaCard()
+            }
+            ForEach(visibleSources, id: \.self) { url in sourceSection(url) }
+        }
+        .task { await model.reload() }
+        .fileImporter(isPresented: $importing,
+                      allowedContentTypes: [UTType(filenameExtension: "ipa") ?? .data]) { result in
+            if case .success(let url) = result { model.installFile(url) }
+        }
+        .alert(model.tr("Nowe źródło", "New source"), isPresented: $adding) {
+            TextField("https://…/apps.json", text: $address)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button(model.tr("Dodaj", "Add")) { model.addSource(address); address = "" }
+            Button(model.tr("Anuluj", "Cancel"), role: .cancel) {}
+        }
+        .sheet(item: $detail) { app in
+            ArivaStoreDetail(app: app).environmentObject(model).presentationDetents([.medium, .large])
+        }
+    }
+
+    private func hero(_ app: ArivaStoreApp) -> some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(alignment: .top, spacing: 14) {
+                ArivaIcon(url: app.iconURL, name: app.name, size: 72)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(model.tr("Polecane", "Featured") + (app.latestVersion.map { " · v\($0)" } ?? ""))
+                        .font(.system(size: 12, weight: .medium)).opacity(0.8)
+                    Text(app.name).font(.system(size: 26, weight: .bold)).lineLimit(1).minimumScaleFactor(0.7)
+                    Text(app.subtitle ?? app.localizedDescription ?? app.developerName ?? "")
+                        .font(.system(size: 13)).opacity(0.85).lineLimit(3)
+                }
+            }
+            HStack(spacing: 10) {
+                Button(model.tr("Szczegóły", "Details")) { detail = app }
+                    .padding(.horizontal, 18).frame(minHeight: 44)
+                    .background(Color.white.opacity(0.18), in: Capsule())
+                Button { model.install(app) } label: {
+                    Label(model.tr("Pobierz", "Get"), systemImage: "arrow.up.right")
+                }
+                .padding(.horizontal, 18).frame(minHeight: 44)
+                .background(model.accentColor, in: Capsule())
+                .disabled(model.busy != nil)
+            }
+            .font(.system(size: 15, weight: .semibold))
+        }
+        .foregroundColor(.white)
+        .padding(22)
+        .frame(maxWidth: .infinity, minHeight: 230, alignment: .bottomLeading)
+        .background {
+            ZStack {
+                Color(red: 0.08, green: 0.1, blue: 0.17)
+                LinearGradient(colors: [model.accentColor.opacity(0.55), .clear],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
+        }
+    }
+
+    private func sourceSection(_ url: URL) -> some View {
+        let list = apps(url)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(name(url)).font(.system(size: 17, weight: .bold)).foregroundColor(.arivaInk)
+                Spacer()
+                Button(model.tr("Usuń źródło", "Remove source"), role: .destructive) {
+                    filter = ""
+                    model.removeSource(url)
+                }
+                .font(.system(size: 12, weight: .medium))
+            }
+            if !list.isEmpty {
+                LazyVStack(spacing: 0) {
+                    ForEach(list) { app in
+                        HStack(spacing: 12) {
+                            Button { detail = app } label: {
+                                HStack(spacing: 12) {
+                                    ArivaIcon(url: app.iconURL, name: app.name, size: 52)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(app.name).font(.system(size: 16, weight: .semibold)).foregroundColor(.arivaInk)
+                                        Text(app.subtitle ?? app.developerName ?? "")
+                                            .font(.system(size: 12)).foregroundColor(.arivaMuted).lineLimit(1)
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            Button(model.tr("Pobierz", "Get")) { model.install(app) }
+                                .buttonStyle(ArivaPillStyle())
+                                .disabled(model.busy != nil)
                         }
-                    } header: {
-                        HStack {
-                            Text(model.catalogs[url]?.name ?? url.host ?? url.absoluteString)
-                            Spacer()
-                            Button("Usuń", role: .destructive) { model.removeSource(url) }
-                                .font(.caption)
+                        .padding(14)
+                        if app.id != list.last?.id { Divider() }
+                    }
+                }
+                .arivaGlass(28)
+            }
+        }
+    }
+}
+
+@available(iOS 16.0, *)
+private struct ArivaStoreDetail: View {
+    @EnvironmentObject var model: ArivaModel
+    @Environment(\.dismiss) private var dismiss
+    let app: ArivaStoreApp
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack(spacing: 16) {
+                    ArivaIcon(url: app.iconURL, name: app.name, size: 76)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(app.name).font(.title2.bold())
+                        Text(app.developerName ?? "").foregroundColor(.arivaMuted)
+                        Text(app.bundleIdentifier).font(.caption.monospaced()).foregroundColor(.arivaMuted)
+                    }
+                }
+                Button {
+                    dismiss()
+                    model.install(app)
+                } label: {
+                    Label(model.tr("Zainstaluj", "Install"), systemImage: "arrow.down.circle.fill")
+                }
+                .buttonStyle(ArivaPillStyle(filled: true, wide: true))
+                .disabled(model.busy != nil)
+                Text(app.localizedDescription ?? app.subtitle ?? "").font(.subheadline).foregroundColor(.arivaMuted)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(24)
+        }
+    }
+}
+
+// MARK: - Biblioteka
+
+enum ArivaLibraryItem: Identifiable {
+    case inside(LCAppModel)
+    case phone(String)
+
+    var id: String {
+        switch self {
+        case .inside(let app): return "lc:" + (app.appInfo.relativeBundlePath ?? "")
+        case .phone(let bundleID): return bundleID
+        }
+    }
+}
+
+@available(iOS 16.0, *)
+struct ArivaLibraryView: View {
+    @EnvironmentObject var model: ArivaModel
+    @EnvironmentObject var sharedModel: SharedModel
+    @State private var filter = 0
+    @State private var selected: ArivaLibraryItem?
+    @State private var adding = false
+    @State private var importing = false
+    @State private var fromURL = false
+    @State private var address = ""
+
+    private var inside: [LCAppModel] {
+        sharedModel.apps.filter { !$0.uiIsHidden && !$0.uiIsLocked }
+    }
+
+    private var filterOptions: [(value: Int, title: String, icon: String?)] {
+        let insideCount: Int = inside.count
+        let phoneCount: Int = model.installed.count
+        let all: String = model.tr("Wszystkie", "All") + " (\(insideCount + phoneCount))"
+        let ariva: String = model.tr("W Ariva", "In Ariva") + " (\(insideCount))"
+        let phone: String = model.tr("Na iPhonie", "On iPhone") + " (\(phoneCount))"
+        return [(value: 0, title: all, icon: nil), (value: 1, title: ariva, icon: nil), (value: 2, title: phone, icon: nil)]
+    }
+
+    private var items: [ArivaLibraryItem] {
+        (filter == 2 ? [] : inside.map { .inside($0) })
+            + (filter == 1 ? [] : model.installed.map { .phone($0.bundleID) })
+    }
+
+    var body: some View {
+        ArivaScreen {
+            ArivaTitle(title: model.tr("Biblioteka", "Library"),
+                       subtitle: model.tr("Wszystkie Twoje aplikacje w jednym miejscu — uruchamiaj je bezpośrednio lub weryfikuj i odświeżaj podpis na iPhonie.",
+                                          "All your apps in one place: launch them directly, or verify and refresh signatures on your iPhone."))
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    Button { model.verifyInstalledOnDevice() } label: {
+                        Label(model.tr("Sprawdź na iPhonie", "Check on iPhone"), systemImage: "checkmark.shield")
+                    }
+                    .disabled(!model.hasPairing || model.busy != nil)
+                    Button { model.refreshAll() } label: {
+                        Label(model.tr("Odśwież zgodne", "Refresh valid"), systemImage: "arrow.triangle.2.circlepath")
+                    }
+                    .disabled(model.installed.isEmpty || model.busy != nil)
+                }
+                .buttonStyle(ArivaPillStyle())
+                Button { adding = true } label: { Label(model.tr("Dodaj .ipa", "Add .ipa"), systemImage: "square.and.arrow.up") }
+                    .buttonStyle(ArivaPillStyle(filled: true))
+                    .disabled(model.busy != nil)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            ArivaSegments(options: filterOptions, selection: $filter)
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            let list = items
+            if list.isEmpty {
+                Text(model.tr("Nic tu jeszcze nie ma. Zainstaluj aplikację ze Sklepu albo dodaj plik .ipa.",
+                              "Nothing here yet. Install from the Store or add an .ipa file."))
+                    .font(.system(size: 14)).foregroundColor(.arivaMuted)
+                    .arivaCard()
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(list) { item in
+                        row(item)
+                        if item.id != list.last?.id { Divider() }
+                    }
+                }
+                .arivaGlass(30)
+            }
+
+            Button {
+                sharedModel.selectedTab = .apps
+            } label: {
+                Label(model.tr("Zaawansowane opcje aplikacji", "Advanced app options"), systemImage: "slider.horizontal.3")
+                    .font(.system(size: 13, weight: .medium))
+            }
+        }
+        .confirmationDialog(model.tr("Dodaj .ipa", "Add .ipa"), isPresented: $adding) {
+            Button(model.tr("Z pliku", "From a file")) { importing = true }
+            Button(model.tr("Z adresu URL", "From a URL")) { fromURL = true }
+        }
+        .fileImporter(isPresented: $importing,
+                      allowedContentTypes: [UTType(filenameExtension: "ipa") ?? .data]) { result in
+            if case .success(let url) = result { model.installFile(url) }
+        }
+        .alert(model.tr("Pobierz z adresu", "Download from URL"), isPresented: $fromURL) {
+            TextField("https://…/app.ipa", text: $address)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button(model.tr("Pobierz", "Download")) { model.installURL(address); address = "" }
+            Button(model.tr("Anuluj", "Cancel"), role: .cancel) {}
+        }
+        .sheet(item: $selected) { item in
+            Group {
+                switch item {
+                case .inside(let app): ArivaInsideSheet(app: app)
+                case .phone(let bundleID): ArivaPhoneSheet(bundleID: bundleID)
+                }
+            }
+            .environmentObject(model)
+            .environmentObject(sharedModel)
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+    }
+
+    @ViewBuilder
+    private func row(_ item: ArivaLibraryItem) -> some View {
+        switch item {
+        case .inside(let app):
+            ArivaInsideRow(app: app) { selected = item }
+        case .phone(let bundleID):
+            if let record = model.installed.first(where: { $0.bundleID == bundleID }) {
+                phoneRow(record, item: item)
+            }
+        }
+    }
+
+    private func phoneRow(_ record: ArivaInstalledApp, item: ArivaLibraryItem) -> some View {
+        let allowed = model.isRefreshAllowed(for: record)
+        var detail = model.tr("Ekran główny iOS", "iOS Home Screen")
+        if let version = record.version { detail += " · v" + version }
+        return HStack(spacing: 10) {
+            ArivaIcon(name: record.name, size: 52).grayscale(allowed ? 0 : 1)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(record.name).font(.system(size: 16, weight: .semibold)).foregroundColor(.arivaInk).lineLimit(1)
+                Text(detail).font(.system(size: 12)).foregroundColor(allowed ? .arivaMuted : .red).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            ArivaOptionsButton { selected = item }
+            if allowed {
+                Button { model.refresh(record) } label: {
+                    Label(model.tr("Odśwież", "Refresh"), systemImage: "arrow.triangle.2.circlepath")
+                }
+                .buttonStyle(ArivaPillStyle())
+                .disabled(model.busy != nil)
+            } else {
+                Label(model.tr("Nie pasuje", "Mismatch"), systemImage: "exclamationmark.shield")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(.red)
+                    .padding(.horizontal, 12).frame(minHeight: 40)
+                    .background(Color.red.opacity(0.12), in: Capsule())
+            }
+        }
+        .padding(14)
+    }
+}
+
+private struct ArivaOptionsButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "slider.horizontal.3")
+                .foregroundColor(.arivaMuted)
+                .frame(width: 42, height: 42)
+                .overlay { Circle().strokeBorder(Color.arivaLine) }
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Ustawienia JIT jednej aplikacji uruchamianej w ArivaStore.
+private enum ArivaAppJIT {
+    static func autoKey(_ app: LCAppModel) -> String { "arivaAutoJIT." + (app.appInfo.relativeBundlePath ?? "") }
+    static func scriptKey(_ app: LCAppModel) -> String { "arivaScript." + (app.appInfo.relativeBundlePath ?? "") }
+}
+
+/// Otwiera aplikację tą samą drogą co linki LiveContainera, z uwzględnieniem wyboru JIT.
+@available(iOS 16.0, *)
+@MainActor
+private func arivaOpen(_ app: LCAppModel, sharedModel: SharedModel, fail: @escaping (String) -> Void) {
+    let defaults = UserDefaults.standard
+    let choice = defaults.object(forKey: ArivaAppJIT.autoKey(app)) as? Bool
+    if let choice {
+        let script = defaults.string(forKey: ArivaAppJIT.scriptKey(app))
+        Task {
+            do {
+                if choice {
+                    try await app.runApp(arivaScript: script.map { ArivaJITScript.named($0) } ?? ArivaJITScript.selected)
+                } else {
+                    try await app.runApp(forceJIT: false)
+                }
+            } catch {
+                fail(error.localizedDescription)
+            }
+        }
+        return
+    }
+    var link = URLComponents()
+    link.scheme = "livecontainer"
+    link.host = "livecontainer-launch"
+    link.queryItems = [URLQueryItem(name: "bundle-name", value: app.appInfo.relativeBundlePath)]
+    sharedModel.selectedTab = .apps
+    sharedModel.deepLink = link.url
+}
+
+@available(iOS 16.0, *)
+private struct ArivaInsideRow: View {
+    @EnvironmentObject var model: ArivaModel
+    @EnvironmentObject var sharedModel: SharedModel
+    @ObservedObject var app: LCAppModel
+    let options: () -> Void
+    @State private var error: String?
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ArivaIcon(image: app.appInfo.iconIsDarkIcon(false), name: app.appInfo.displayName() ?? "?", size: 52)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(app.appInfo.displayName() ?? "?")
+                    .font(.system(size: 16, weight: .semibold)).foregroundColor(.arivaInk).lineLimit(1)
+                Text(model.tr("Uruchamianie z Arivy", "Runs inside Ariva") + " · v" + (app.appInfo.version() ?? "?"))
+                    .font(.system(size: 12)).foregroundColor(.arivaMuted).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            ArivaOptionsButton(action: options)
+            Button {
+                arivaOpen(app, sharedModel: sharedModel) { error = $0 }
+            } label: {
+                if app.isSigningInProgress {
+                    ProgressView()
+                } else {
+                    Label(model.tr("Otwórz", "Open"), systemImage: "play.fill")
+                }
+            }
+            .buttonStyle(ArivaPillStyle(filled: true))
+            .disabled(app.isAppRunning)
+        }
+        .padding(14)
+        .alert("ArivaStore", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(error ?? "")
+        }
+    }
+}
+
+@available(iOS 16.0, *)
+private struct ArivaSheetHeader: View {
+    @Environment(\.dismiss) private var dismiss
+    let image: UIImage?
+    let name: String
+    let detail: String
+    let bundleID: String
+
+    var body: some View {
+        HStack(spacing: 14) {
+            ArivaIcon(image: image, name: name, size: 64)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).font(.system(size: 21, weight: .bold)).foregroundColor(.arivaInk)
+                Text(detail).font(.system(size: 13)).foregroundColor(.arivaMuted)
+                Text(bundleID).font(.system(size: 12, design: .monospaced)).foregroundColor(.arivaMuted)
+            }
+            Spacer(minLength: 0)
+            Button { dismiss() } label: {
+                Image(systemName: "xmark").foregroundColor(.arivaMuted)
+                    .frame(width: 40, height: 40)
+                    .background(Color.arivaLine, in: Circle())
+            }
+        }
+    }
+}
+
+@available(iOS 16.0, *)
+private struct ArivaInsideSheet: View {
+    @EnvironmentObject var model: ArivaModel
+    @EnvironmentObject var sharedModel: SharedModel
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var app: LCAppModel
+    @State private var autoJIT = false
+    @State private var script = "universal.js"
+    @State private var deleting = false
+    @State private var error: String?
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 18) {
+                ArivaSheetHeader(image: app.appInfo.iconIsDarkIcon(false),
+                                 name: app.appInfo.displayName() ?? "?",
+                                 detail: "v" + (app.appInfo.version() ?? "?") + " · " + model.tr("Uruchamianie z Arivy", "Runs inside Ariva"),
+                                 bundleID: app.appInfo.bundleIdentifier() ?? "")
+                Divider()
+                if #available(iOS 17.4, *) {
+                    Toggle(isOn: Binding(get: { autoJIT }, set: {
+                        autoJIT = $0
+                        UserDefaults.standard.set($0, forKey: ArivaAppJIT.autoKey(app))
+                    })) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(model.tr("Automatyczny JIT przy starcie", "Auto-JIT on launch")).font(.system(size: 15, weight: .semibold))
+                            Text(model.tr("Włączany automatycznie przy otwieraniu aplikacji.", "Enabled automatically when the app opens."))
+                                .font(.system(size: 12)).foregroundColor(.arivaMuted)
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(model.tr("Skrypt JIT", "JIT script")).font(.system(size: 13)).foregroundColor(.arivaMuted)
+                        ArivaScriptPicker(script: Binding(get: { script }, set: {
+                            script = $0
+                            UserDefaults.standard.set($0, forKey: ArivaAppJIT.scriptKey(app))
+                        }))
+                    }
+                }
+                HStack(spacing: 10) {
+                    Button {
+                        Task {
+                            do { try await app.runApp(arivaScript: .named(script)) } catch { self.error = error.localizedDescription }
+                        }
+                    } label: {
+                        Label(model.tr("Aktywuj JIT", "Enable JIT"), systemImage: "bolt")
+                    }
+                    .buttonStyle(ArivaPillStyle(wide: true))
+                    Button {
+                        dismiss()
+                        arivaOpen(app, sharedModel: sharedModel) { model.message = $0 }
+                    } label: {
+                        Label(model.tr("Otwórz", "Open"), systemImage: "play.fill")
+                    }
+                    .buttonStyle(ArivaPillStyle(filled: true, wide: true))
+                }
+                Button(role: .destructive) { deleting = true } label: {
+                    Label(model.tr("Usuń aplikację", "Delete app"), systemImage: "trash")
+                }
+            }
+            .padding(22)
+        }
+        .onAppear {
+            let defaults = UserDefaults.standard
+            autoJIT = defaults.object(forKey: ArivaAppJIT.autoKey(app)) as? Bool ?? ArivaJITEngine.launchWithBuiltIn
+            script = defaults.string(forKey: ArivaAppJIT.scriptKey(app))
+                ?? defaults.string(forKey: "arivaJITScript") ?? "universal.js"
+        }
+        .confirmationDialog(model.tr("Usunąć tę aplikację?", "Delete this app?"), isPresented: $deleting, titleVisibility: .visible) {
+            Button(model.tr("Usuń, zachowaj dane", "Delete, keep data"), role: .destructive) { delete(data: false) }
+            Button(model.tr("Usuń razem z danymi", "Delete with data"), role: .destructive) { delete(data: true) }
+        }
+        .alert("ArivaStore", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(error ?? "")
+        }
+    }
+
+    /// Te same kroki co „Odinstaluj” w liście silnika.
+    private func delete(data: Bool) {
+        let containers = app.appInfo.containers
+        do {
+            guard let path = app.appInfo.bundlePath() else { throw CocoaError(.fileNoSuchFile) }
+            try FileManager.default.removeItem(atPath: path)
+            sharedModel.apps.removeAll { $0 == app }
+            sharedModel.hiddenApps.removeAll { $0 == app }
+            if data {
+                for container in containers {
+                    let uuid = container.folderName
+                    try FileManager.default.removeItem(at: LCPath.dataPath.appendingPathComponent(uuid))
+                    LCUtils.removeAppKeychain(dataUUID: uuid)
+                    DataManager.shared.model.appDataFolderNames.removeAll { $0 == uuid }
+                }
+            }
+            dismiss()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+struct ArivaScriptPicker: View {
+    @Binding var script: String
+
+    var body: some View {
+        Menu {
+            Picker("", selection: $script) {
+                ForEach(ArivaJITScript.bundled + ArivaJITScript.imported, id: \.self) { Text($0).tag($0) }
+            }
+        } label: {
+            HStack {
+                Text(script).font(.system(size: 15, design: .monospaced)).foregroundColor(.arivaInk)
+                Spacer()
+                Image(systemName: "chevron.up.chevron.down").foregroundColor(.arivaInk)
+            }
+            .arivaField()
+        }
+    }
+}
+
+@available(iOS 16.0, *)
+private struct ArivaPhoneSheet: View {
+    @EnvironmentObject var model: ArivaModel
+    @EnvironmentObject var sharedModel: SharedModel
+    @Environment(\.dismiss) private var dismiss
+    let bundleID: String
+
+    var body: some View {
+        ScrollView {
+            if let record = model.installed.first(where: { $0.bundleID == bundleID }) {
+                content(record)
+            }
+        }
+    }
+
+    private func content(_ record: ArivaInstalledApp) -> some View {
+        let state = model.installState(for: record.bundleID)
+        let allowed = model.isRefreshAllowed(for: record)
+        return VStack(spacing: 18) {
+            ArivaSheetHeader(image: nil, name: record.name,
+                             detail: (record.version.map { "v\($0) · " } ?? "") + model.tr("Ekran główny iOS", "iOS Home Screen"),
+                             bundleID: record.bundleID)
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: state == .verified ? "checkmark.shield" : allowed ? "questionmark.diamond" : "exclamationmark.shield")
+                        .font(.title3)
+                        .foregroundColor(state == .verified ? .green : allowed ? .orange : .red)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(model.tr("Weryfikacja na iPhonie (get-task-allow)", "iPhone check (get-task-allow)"))
+                            .font(.system(size: 14, weight: .semibold))
+                        Text(explanation(state)).font(.system(size: 13)).foregroundColor(.arivaMuted)
+                        if let expires = record.expires {
+                            Text(expires < Date() ? model.tr("Podpis wygasł", "Signature expired")
+                                 : model.tr("Podpis ważny do ", "Signature valid until ")
+                                    + expires.formatted(date: .abbreviated, time: .shortened))
+                                .font(.system(size: 12)).foregroundColor(expires < Date() ? .red : .arivaMuted)
                         }
                     }
                 }
-            }
-            .navigationTitle("Sklep")
-            .task { await model.reload() }
-            .refreshable { await model.reload() }
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { adding = true } label: { Image(systemName: "plus") }
-                        .accessibilityLabel("Dodaj źródło")
+                Divider()
+                HStack {
+                    Text(model.lastVerifiedAt.map { model.tr("Sprawdzono: ", "Checked: ") + $0.formatted(date: .omitted, time: .shortened) }
+                         ?? model.tr("Jeszcze nie sprawdzono", "Not checked yet"))
+                        .font(.system(size: 12)).foregroundColor(.arivaMuted)
+                    Spacer()
+                    Button(model.tr("Sprawdź ponownie", "Check again")) { model.verifyInstalledOnDevice() }
+                        .font(.system(size: 13, weight: .semibold))
+                        .disabled(!model.hasPairing || model.busy != nil)
                 }
             }
-            .alert("Nowe źródło", isPresented: $adding) {
-                TextField("https://…/apps.json", text: $address)
+            .padding(16)
+            .arivaGlass(22)
+            HStack(spacing: 10) {
+                Button {
+                    ArivaJITSessions.shared.start("JIT: \(record.name)", target: ["bundleID": record.bundleID])
+                    sharedModel.selectedTab = .jit
+                    dismiss()
+                } label: {
+                    Label(model.tr("Aktywuj JIT", "Enable JIT"), systemImage: "bolt")
+                }
+                .buttonStyle(ArivaPillStyle(wide: true))
+                .disabled(!allowed || !model.hasPairing)
+                Button {
+                    dismiss()
+                    model.refresh(record)
+                } label: {
+                    Label(model.tr("Odśwież", "Refresh"), systemImage: "arrow.triangle.2.circlepath")
+                }
+                .buttonStyle(ArivaPillStyle(filled: true, wide: true))
+                .disabled(!allowed || model.busy != nil)
+            }
+            if !allowed {
+                Text(model.tr("Nie można odświeżyć aplikacji, której nie wykryto na iPhonie lub której get-task-allow nie pasuje.",
+                              "Cannot refresh an app that is missing from the iPhone or lacks get-task-allow."))
+                    .font(.system(size: 13)).foregroundColor(.red).multilineTextAlignment(.center)
+            }
+            Button(role: .destructive) {
+                dismiss()
+                model.forget(record)
+            } label: {
+                Label(model.tr("Usuń z biblioteki", "Remove from library"), systemImage: "trash")
+            }
+        }
+        .padding(22)
+    }
+
+    private func explanation(_ state: ArivaDeviceInstallState) -> String {
+        switch state {
+        case .verified:
+            return model.tr("Aplikacja jest na urządzeniu i ma get-task-allow — możesz odświeżyć podpis.",
+                            "The app is on the device with get-task-allow, so you can refresh it.")
+        case .notInstalled:
+            return model.tr("Nie wykryto aplikacji na iPhonie. Odświeżanie jest zablokowane.",
+                            "The app was not found on the iPhone. Refresh is blocked.")
+        case .mismatch:
+            return model.tr("Brak get-task-allow: podpis nie pasuje i odświeżanie jest zablokowane.",
+                            "get-task-allow is missing: the signature does not match and refresh is blocked.")
+        case .unknown:
+            return model.tr("Stan nieznany. Sprawdź urządzenie (potrzebny plik parowania i LocalDevVPN).",
+                            "Unknown. Check the device (needs a pairing file and LocalDevVPN).")
+        }
+    }
+}
+
+// MARK: - Ustawienia
+
+private let arivaAccents: [(pl: String, en: String, hex: String)] = [
+    ("Ocean", "Ocean", "#0A84FF"), ("Indygo", "Indigo", "#5E5CE6"), ("Szmaragd", "Emerald", "#34C77B"),
+    ("Róż", "Rose", "#F2445E"), ("Bursztyn", "Amber", "#F5A623"), ("Grafit", "Graphite", "#475569"),
+]
+
+@available(iOS 16.0, *)
+struct ArivaSettingsView: View {
+    @EnvironmentObject var model: ArivaModel
+    @EnvironmentObject var sharedModel: SharedModel
+    @Environment(\.colorScheme) private var scheme
+    @State private var password = ""
+    @State private var importing = false
+    @AppStorage(ArivaBackground.enabledKey) private var backgroundRefresh = true
+    @AppStorage("arivaBuiltInJIT") private var builtInJIT = false
+    @AppStorage("arivaJITScript") private var script = "universal.js"
+
+    var body: some View {
+        ArivaScreen {
+            ArivaTitle(title: model.tr("Ustawienia", "Settings"),
+                       subtitle: model.tr("Wygląd Liquid Glass, motyw, język, główny kolor aplikacji, Apple ID oraz informacje o projekcie.",
+                                          "Liquid Glass look, theme, language, accent color, Apple ID and project info."))
+            appearance
+            engine
+            account
+            device
+            signing
+            container
+            advanced
+            about
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
+            if case .success(let url) = result { model.importPairing(from: url) }
+        }
+    }
+
+    private var appearance: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            ArivaCardTitle(title: model.tr("Wygląd i personalizacja", "Appearance"),
+                           subtitle: model.tr("Zmiany od razu widać w przyciskach, szkle i poświacie tła.",
+                                              "Changes apply instantly to buttons, glass and the background glow."))
+            ArivaSegments(options: [
+                (value: "light", title: model.tr("Jasny", "Light"), icon: "sun.max"),
+                (value: "dark", title: model.tr("Ciemny", "Dark"), icon: "moon"),
+            ], selection: Binding(
+                get: { model.colorSchemeMode == "system" ? (scheme == .dark ? "dark" : "light") : model.colorSchemeMode },
+                set: { model.colorSchemeMode = $0 }))
+            Divider()
+            row(model.tr("Język interfejsu", "Interface language"), icon: "globe",
+                detail: model.tr("Przełącz ekrany ArivaStore między polskim i angielskim.",
+                                 "Switch ArivaStore screens between Polish and English."))
+            ArivaSegments(options: [(value: "pl", title: "Polski", icon: nil), (value: "en", title: "English", icon: nil)],
+                          selection: Binding(get: { model.language }, set: { model.language = $0 }))
+            Divider()
+            HStack {
+                Text(model.tr("Główny kolor akcentu", "Accent color")).font(.system(size: 15, weight: .semibold))
+                Spacer()
+                Text(model.accentHex.uppercased()).font(.system(size: 13, design: .monospaced)).foregroundColor(.arivaMuted)
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 46), spacing: 8)], spacing: 12) {
+                ForEach(arivaAccents, id: \.hex) { preset in swatch(preset) }
+                VStack(spacing: 5) {
+                    ColorPicker("", selection: Binding(get: { model.accentColor }, set: { model.accentHex = $0.arivaHex }),
+                                supportsOpacity: false)
+                        .labelsHidden()
+                        .frame(width: 44, height: 44)
+                    Text(model.tr("Własny", "Custom")).font(.system(size: 11)).foregroundColor(.arivaMuted)
+                }
+            }
+            Divider()
+            row(model.tr("Przezroczystość Liquid Glass", "Liquid Glass opacity"), icon: nil,
+                detail: model.tr("Reguluje przepuszczalność paneli.", "Controls how see-through the panels are."))
+            ArivaSegments(options: [
+                (value: "subtle", title: model.tr("Delikatne", "Subtle"), icon: nil),
+                (value: "standard", title: "Standard", icon: nil),
+                (value: "deep", title: model.tr("Głębokie", "Deep"), icon: nil),
+            ], selection: Binding(get: { model.glassIntensity }, set: { model.glassIntensity = $0 }))
+        }
+        .arivaCard()
+    }
+
+    private func swatch(_ preset: (pl: String, en: String, hex: String)) -> some View {
+        let selected = model.accentHex.uppercased() == preset.hex
+        return Button {
+            model.accentHex = preset.hex
+        } label: {
+            VStack(spacing: 5) {
+                Circle().fill(Color(arivaHex: preset.hex))
+                    .frame(width: 42, height: 42)
+                    .overlay { if selected { Image(systemName: "checkmark").font(.headline).foregroundColor(.white) } }
+                    .shadow(color: Color(arivaHex: preset.hex).opacity(0.35), radius: 8, y: 4)
+                Text(model.isEnglish ? preset.en : preset.pl)
+                    .font(.system(size: 11)).foregroundColor(.arivaMuted).lineLimit(1).minimumScaleFactor(0.7)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func row(_ title: String, icon: String?, detail: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            if let icon { Image(systemName: icon).foregroundColor(model.accentColor) }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.system(size: 15, weight: .semibold)).foregroundColor(.arivaInk)
+                Text(detail).font(.system(size: 13)).foregroundColor(.arivaMuted)
+            }
+        }
+    }
+
+    private var engine: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            ArivaCardTitle(title: model.tr("Silnik Ariva i Auto-JIT", "Ariva engine and Auto-JIT"),
+                           subtitle: model.tr("Domyślne zachowanie przy otwieraniu aplikacji z biblioteki.",
+                                              "Default behavior when opening apps from the library."))
+            if #available(iOS 17.4, *) {
+                Toggle(isOn: $builtInJIT) {
+                    row(model.tr("Automatyczny JIT przy starcie", "Auto-JIT on launch"), icon: nil,
+                        detail: model.tr("Debugger Ariva aktywuje JIT podczas otwierania.", "Ariva's debugger enables JIT while opening."))
+                }
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(model.tr("Domyślny skrypt .js", "Default .js script")).font(.system(size: 13)).foregroundColor(.arivaMuted)
+                ArivaScriptPicker(script: $script)
+            }
+            Divider()
+            Toggle(model.tr("Zwiększony limit pamięci", "Increased memory limit"), isOn: model.$increasedMemoryLimit)
+                .font(.system(size: 15, weight: .medium))
+        }
+        .arivaCard()
+    }
+
+    private var account: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ArivaCardTitle(title: model.tr("Konto Apple ID", "Apple ID account"),
+                           subtitle: model.tr("Do podpisywania i odświeżania aplikacji na ekranie iPhone'a.",
+                                              "Used to sign and refresh apps on your Home Screen."))
+            if let team = model.teamID {
+                Text(model.email).font(.system(size: 15, weight: .semibold))
+                Text(model.tr("Zespół: ", "Team: ") + team).font(.system(size: 13)).foregroundColor(.arivaMuted)
+                Button(model.tr("Wyloguj", "Sign out"), role: .destructive) { model.logout() }
+                    .buttonStyle(ArivaPillStyle())
+            } else {
+                TextField(model.tr("Apple ID (e-mail)", "Apple ID (email)"), text: model.$email)
+                    .keyboardType(.emailAddress)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                Button("Dodaj") { model.addSource(address); address = "" }
-                Button("Anuluj", role: .cancel) {}
+                    .arivaField()
+                SecureField(model.tr("Hasło", "Password"), text: $password).arivaField()
+                Button(model.tr("Zaloguj", "Sign in")) { model.login(password: password); password = "" }
+                    .buttonStyle(ArivaPillStyle(filled: true))
+                    .disabled(model.email.isEmpty || password.isEmpty || model.busy != nil)
+                Text(model.tr("Hasło trafia do pęku kluczy tego telefonu i do serwerów Apple. Najbezpieczniej użyć osobnego Apple ID.",
+                              "The password goes to this phone's Keychain and to Apple. A separate Apple ID is safest."))
+                    .font(.system(size: 12)).foregroundColor(.arivaMuted)
             }
         }
+        .arivaCard()
     }
-}
 
-@available(iOS 16.0, *)
-private struct ArivaAppIcon: View {
-    let url: URL?
-    let size: CGFloat
-    var body: some View {
-        AsyncImage(url: url) { $0.resizable().scaledToFill() } placeholder: { Color.secondary.opacity(0.2) }
-            .frame(width: size, height: size)
-            .clipShape(RoundedRectangle(cornerRadius: size * 0.22))
-    }
-}
-
-@available(iOS 16.0, *)
-private struct ArivaAppRow: View {
-    let app: ArivaStoreApp
-    var body: some View {
-        HStack(spacing: 12) {
-            ArivaAppIcon(url: app.iconURL, size: 48)
-            VStack(alignment: .leading) {
-                Text(app.name).font(.headline)
-                Text(app.subtitle ?? app.developerName ?? "")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+    private var device: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ArivaCardTitle(title: model.tr("Urządzenie i RPPairing", "Device and RPPairing"),
+                           subtitle: model.tr("Połączenie lokalnego tunelu LocalDevVPN dla debuggera JIT.",
+                                              "LocalDevVPN tunnel connection for the JIT debugger."))
+            HStack {
+                Text(model.tr("Plik parowania", "Pairing file")).foregroundColor(.arivaMuted)
+                Spacer()
+                Text(model.hasPairing ? model.tr("Wczytany", "Loaded") : model.tr("Brak", "Missing"))
+                    .font(.system(size: 14, design: .monospaced))
             }
-        }
-    }
-}
-
-@available(iOS 16.0, *)
-private struct ArivaAppDetailView: View {
-    @EnvironmentObject var model: ArivaModel
-    let app: ArivaStoreApp
-    var body: some View {
-        List {
-            HStack(spacing: 16) {
-                ArivaAppIcon(url: app.iconURL, size: 80)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(app.name).font(.title2.bold())
-                    Text(app.developerName ?? "").foregroundStyle(.secondary)
-                    Text(app.latestVersion.map { "Wersja \($0)" } ?? "").font(.caption)
+            Divider()
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(model.tr("IP urządzenia", "Device IP")).font(.system(size: 12)).foregroundColor(.arivaMuted)
+                    TextField("10.7.0.1", text: model.$deviceIP).keyboardType(.numbersAndPunctuation).arivaField()
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Port").font(.system(size: 12)).foregroundColor(.arivaMuted)
+                    TextField("49152", value: model.$rpPort, format: .number.grouping(.never))
+                        .keyboardType(.numberPad).arivaField()
                 }
             }
-            Button("Zainstaluj") { model.install(app) }
-                .disabled(model.busy != nil)
-            if let text = app.localizedDescription {
-                Text(text)
+            HStack(spacing: 10) {
+                Button(model.tr("Importuj parowanie", "Import pairing")) { importing = true }
+                    .buttonStyle(ArivaPillStyle(wide: true))
+                Button(model.tr("Sprawdź", "Test")) { model.testDevice() }
+                    .buttonStyle(ArivaPillStyle(filled: true, wide: true))
+                    .disabled(!model.hasPairing || model.busy != nil)
             }
         }
-        .navigationBarTitleDisplayMode(.inline)
+        .arivaCard()
+    }
+
+    private var signing: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ArivaCardTitle(title: model.tr("Podpis i odświeżanie", "Signing and refresh"))
+            Toggle(model.tr("Odświeżaj w tle codziennie", "Refresh daily in background"), isOn: $backgroundRefresh)
+                .font(.system(size: 15, weight: .medium))
+                .onChange(of: backgroundRefresh) { _ in ArivaBackground.schedule() }
+            if let status = UserDefaults.standard.string(forKey: ArivaBackground.statusKey) {
+                Text(model.tr("Ostatnio: ", "Last run: ") + status).font(.system(size: 12)).foregroundColor(.arivaMuted)
+            }
+            Button(model.tr("Eksportuj podpis (.p12)", "Export signature (.p12)")) { model.exportP12() }
+                .buttonStyle(ArivaPillStyle(wide: true))
+                .disabled(model.busy != nil)
+        }
+        .arivaCard()
+    }
+
+    private var container: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ArivaCardTitle(title: model.tr("Silnik LiveContainer", "LiveContainer engine"))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(model.tr("Grupa aplikacji: ", "App group: ") + (LCSharedUtils.appGroupID() == "Unknown" ? model.tr("BRAK", "MISSING") : "OK"))
+                Text(model.tr("Zespół podpisu: ", "Signing team: ") + (LCSharedUtils.teamIdentifier() ?? "?"))
+                Text(model.tr("Certyfikat w LC: ", "LC certificate: ") + (LCUtils.certificateData() == nil ? model.tr("BRAK", "MISSING") : "OK"))
+            }
+            .font(.system(size: 12, design: .monospaced))
+            .foregroundColor(.arivaMuted)
+            if sharedModel.multiLCStatus != 2 {
+                Button(model.tr("Importuj podpis z ArivaStore", "Import signature from ArivaStore")) { model.importCertificateFromAriva() }
+                    .buttonStyle(ArivaPillStyle(wide: true))
+                    .disabled(model.busy != nil)
+                Button(model.tr("Podpisz ArivaStore od nowa (naprawa)", "Re-sign ArivaStore (repair)")) { model.reinstallSelf() }
+                    .buttonStyle(ArivaPillStyle(wide: true))
+                    .disabled(model.busy != nil)
+                HStack {
+                    Button(model.tr("Tweaki", "Tweaks")) { sharedModel.selectedTab = .tweaks }
+                    Spacer()
+                    Button(model.tr("Źródła LC", "LC sources")) { sharedModel.selectedTab = .sources }
+                    Spacer()
+                    Button(model.tr("Ustawienia LC", "LC settings")) { sharedModel.selectedTab = .settings }
+                }
+                .font(.system(size: 14, weight: .semibold))
+            }
+        }
+        .arivaCard()
+    }
+
+    private var advanced: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ArivaCardTitle(title: model.tr("Zaawansowane (Anisette)", "Advanced (Anisette)"),
+                           subtitle: model.tr("Puste pola korzystają z domyślnych ustawień logowania.",
+                                              "Empty fields use the default sign-in settings."))
+            Group {
+                TextField(model.tr("Serwer anisette (opcjonalnie)", "Anisette server (optional)"), text: model.$anisetteURL)
+                TextField(model.tr("X-Mme-Client-Info (opcjonalnie)", "X-Mme-Client-Info (optional)"), text: model.$clientInfo)
+                TextField(model.tr("User-Agent (opcjonalnie)", "User-Agent (optional)"), text: model.$userAgent)
+            }
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .arivaField()
+        }
+        .arivaCard()
+    }
+
+    private var about: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ArivaCardTitle(title: model.tr("O aplikacji i podstawa technologiczna", "About and technology"))
+            Text(model.tr("Ariva Store została zbudowana na bazie otwartoźródłowych projektów LiveContainer oraz StikJIT.",
+                          "Ariva Store is built on the open source LiveContainer and StikJIT projects."))
+                .font(.system(size: 13)).foregroundColor(.arivaMuted)
+            Text(model.tr("Twórcy LiveContainer i StikJIT nie odpowiadają za ten projekt ani nie są z nim powiązani.",
+                          "The LiveContainer and StikJIT authors are not responsible for or affiliated with this project."))
+                .font(.system(size: 13, weight: .medium)).foregroundColor(.arivaInk)
+            Text(model.tr("Wersja", "Version") + " · "
+                 + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"))
+                .font(.system(size: 12, design: .monospaced)).foregroundColor(.arivaMuted)
+            Divider()
+            link("LiveContainer",
+                 model.tr("Kontener uruchamiający aplikacje iOS wewnątrz jednej podpisanej aplikacji bez limitu slotów.",
+                          "Runs iOS apps inside one signed app without slot limits."),
+                 "github.com/LiveContainer/LiveContainer")
+            link("StikJIT",
+                 model.tr("Aktywacja JIT bez komputera przez lokalny tunel RPPairing i skrypty .js.",
+                          "Computer-free JIT through a local RPPairing tunnel and .js scripts."),
+                 "github.com/StikDebug/StikJIT")
+            link(model.tr("Ariva Store na GitHubie", "Ariva Store on GitHub"),
+                 model.tr("Kod źródłowy, zgłoszenia błędów i kolejne wersje aplikacji.",
+                          "Source code, bug reports and new versions."),
+                 "github.com/Eksemekse-dev/ArivaStore")
+        }
+        .arivaCard()
+    }
+
+    @ViewBuilder
+    private func link(_ title: String, _ detail: String, _ address: String) -> some View {
+        if let url = URL(string: "https://" + address) {
+            Link(destination: url) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(title).font(.system(size: 16, weight: .bold)).foregroundColor(.arivaInk)
+                        Spacer()
+                        Image(systemName: "arrow.up.right.square").foregroundColor(.arivaMuted)
+                    }
+                    Text(detail).font(.system(size: 13)).foregroundColor(.arivaMuted).multilineTextAlignment(.leading)
+                    Text(address).font(.system(size: 12, design: .monospaced)).foregroundColor(model.accentColor)
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                }
+                .padding(18)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay { RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.arivaLine) }
+            }
+        }
     }
 }
+
+// MARK: - Okna instalacji, certyfikatów i 2FA
 
 @available(iOS 16.0, *)
 struct ArivaTargetChoiceView: View {
@@ -143,146 +1091,6 @@ struct ArivaTargetChoiceView: View {
             }
         }
         .interactiveDismissDisabled()
-    }
-}
-
-@available(iOS 16.0, *)
-struct ArivaInstalledView: View {
-    @EnvironmentObject var model: ArivaModel
-
-    var body: some View {
-        NavigationStack {
-            List {
-                if model.installed.isEmpty {
-                    Text("Nic tu jeszcze nie ma. Aplikacje zainstalowane w LiveContainer są w zakładce „Aplikacje LC”. Tutaj pojawiają się te zainstalowane na ekranie głównym iPhone'a.")
-                        .foregroundStyle(.secondary)
-                }
-
-                ForEach(model.installed) { app in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(app.name).font(.headline)
-                            if let expires = app.expires {
-                                Text(expires < Date() ? "Podpis wygasł" : "Ważne do \(expires.formatted(date: .abbreviated, time: .shortened))")
-                                    .font(.caption)
-                                    .foregroundStyle(expires < Date() ? .red : .secondary)
-                            }
-                        }
-                        Spacer()
-                        Button("Odśwież podpis") { model.refresh(app) }
-                            .buttonStyle(.bordered)
-                            .disabled(model.busy != nil)
-                    }
-                    .padding(.vertical, 4)
-                    .swipeActions {
-                        Button("Zapomnij", role: .destructive) { model.forget(app) }
-                    }
-                }
-            }
-            .navigationTitle("Na iPhonie")
-            .toolbar {
-                Button("Odśwież wszystko") { model.refreshAll() }
-                    .disabled(model.installed.isEmpty || model.busy != nil)
-            }
-        }
-    }
-}
-
-@available(iOS 16.0, *)
-struct ArivaSettingsView: View {
-    @EnvironmentObject var model: ArivaModel
-    @State private var password = ""
-    @State private var importing = false
-    @AppStorage(ArivaBackground.enabledKey) private var backgroundRefresh = true
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    if let team = model.teamID {
-                        LabeledContent("Zalogowano", value: model.email)
-                        LabeledContent("Zespół", value: team)
-                        Button("Wyloguj", role: .destructive) { model.logout() }
-                    } else {
-                        TextField("Apple ID (e-mail)", text: model.$email)
-                            .keyboardType(.emailAddress)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        SecureField("Hasło", text: $password)
-                        Button("Zaloguj") { model.login(password: password); password = "" }
-                            .disabled(model.email.isEmpty || password.isEmpty || model.busy != nil)
-                    }
-                } header: {
-                    Text("Apple ID")
-                } footer: {
-                    Text("Hasło trafia do pęku kluczy tego telefonu i do serwerów Apple. Najbezpieczniej użyć osobnego Apple ID.")
-                }
-
-                Section {
-                    LabeledContent("Plik parowania", value: model.hasPairing ? "Wczytany" : "Brak")
-                    Button("Importuj plik parowania") { importing = true }
-                    LabeledContent("IP urządzenia") {
-                        TextField("10.7.0.1", text: model.$deviceIP).multilineTextAlignment(.trailing)
-                    }
-                    LabeledContent("Port RPPairing") {
-                        TextField("49152", value: model.$rpPort, format: .number.grouping(.never))
-                            .multilineTextAlignment(.trailing)
-                            .keyboardType(.numberPad)
-                    }
-                    Button("Sprawdź połączenie") { model.testDevice() }
-                        .disabled(!model.hasPairing || model.busy != nil)
-                } header: {
-                    Text("Urządzenie")
-                } footer: {
-                    Text("Włącz LocalDevVPN. Od iOS 26.4 potrzebny jest plik RPPairing.")
-                }
-
-                Section {
-                    Toggle("Odświeżaj w tle codziennie", isOn: $backgroundRefresh)
-                        .onChange(of: backgroundRefresh) { _ in ArivaBackground.schedule() }
-                    if let status = UserDefaults.standard.string(forKey: ArivaBackground.statusKey) {
-                        Text("Ostatnio: \(status)").font(.footnote).foregroundStyle(.secondary)
-                    }
-                } header: {
-                    Text("Odświeżanie w tle")
-                } footer: {
-                    Text("iOS uruchamia to sam, zwykle w nocy lub na ładowarce, po 10:00, ale nie gwarantuje godziny. Potrzebny włączony LocalDevVPN. Dokładną porę da automatyzacja w Skrótach.")
-                }
-
-                Section {
-                    Button("Eksportuj podpis (.p12)") { model.exportP12() }
-                        .disabled(model.busy != nil)
-                } header: {
-                    Text("Certyfikat podpisu")
-                } footer: {
-                    Text("Zapisuje plik .p12 z certyfikatem, którym ArivaStore podpisuje aplikacje, razem z hasłem do niego. Przyda się np. w innym sideloaderze.")
-                }
-
-                Section {
-                    Toggle("Zwiększony limit pamięci", isOn: model.$increasedMemoryLimit)
-                } header: {
-                    Text("Instalacja na iPhonie")
-                } footer: {
-                    Text("Aplikacja prosi Apple o to uprawnienie dla każdej aplikacji instalowanej na ekranie głównym iPhone'a.")
-                }
-
-                Section {
-                    TextField("Serwer anisette (puste = domyślny)", text: model.$anisetteURL)
-                    TextField("X-Mme-Client-Info (puste = domyślny)", text: model.$clientInfo, axis: .vertical)
-                    TextField("User-Agent (puste = domyślny)", text: model.$userAgent, axis: .vertical)
-                } header: {
-                    Text("Zaawansowane")
-                } footer: {
-                    Text("Gdy Apple znów zmieni logowanie, wpisz nowe wartości (Client-Info i User-Agent razem), wyloguj się i zaloguj ponownie.")
-                }
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            }
-            .navigationTitle("Ustawienia")
-            .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
-                if case .success(let url) = result { model.importPairing(from: url) }
-            }
-        }
     }
 }
 

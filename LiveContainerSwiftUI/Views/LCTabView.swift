@@ -36,24 +36,26 @@ struct LCTabView: View {
         TabView(selection: tabSelection) {
             if #available(iOS 16.0, *) {
                 ArivaStoreView()
-                    .tabItem { Label("Sklep", systemImage: "bag") }
+                    .toolbar(.hidden, for: .tabBar)
                     .tag(LCTabIdentifier.ariva)
-            }
-            LCAppListView()
-                .tabItem {
-                    Label("Aplikacje LC", systemImage: "square.stack.3d.up.fill")
-                }
-                .tag(LCTabIdentifier.apps)
-            if #available(iOS 16.0, *) {
-                ArivaInstallView()
-                    .tabItem { Label("Instaluj IPA", systemImage: "square.and.arrow.down") }
+                ArivaLibraryView()
+                    .toolbar(.hidden, for: .tabBar)
                     .tag(LCTabIdentifier.install)
+                // Lista silnika LiveContainer: instalacja, kontenery i opcje aplikacji.
+                LCAppListView()
+                    .safeAreaInset(edge: .bottom, spacing: 0) { ArivaTabBar() }
+                    .toolbar(.hidden, for: .tabBar)
+                    .tag(LCTabIdentifier.apps)
                 ArivaJITView()
-                    .tabItem { Label("Aktywuj JIT", systemImage: "bolt.fill") }
+                    .toolbar(.hidden, for: .tabBar)
                     .tag(LCTabIdentifier.jit)
-                ArivaMoreView()
-                    .tabItem { Label("Ariva", systemImage: "person.crop.circle") }
+                ArivaSettingsView()
+                    .toolbar(.hidden, for: .tabBar)
                     .tag(LCTabIdentifier.arivaMore)
+            } else {
+                LCAppListView()
+                    .tabItem { Label("Aplikacje LC", systemImage: "square.stack.3d.up.fill") }
+                    .tag(LCTabIdentifier.apps)
             }
         }
         .sheet(isPresented: Binding(
@@ -84,6 +86,8 @@ struct LCTabView: View {
             tabs
                 .modifier(ArivaOverlays())
                 .environmentObject(arivaModel)
+                .tint(arivaModel.accentColor)
+                .preferredColorScheme(arivaModel.preferredColorScheme)
                 .onAppear {
                     arivaModel.handoffToLiveContainer = { [weak sharedModel] url in
                         guard let sharedModel else { return }
@@ -144,6 +148,10 @@ struct LCTabView: View {
             }
         }
         .task {
+            // Start w Sklepie, chyba że aplikację otworzył link lub plik.
+            if #available(iOS 16.0, *), sharedModel.selectedTab == .apps, sharedModel.deepLink == nil {
+                sharedModel.selectedTab = .ariva
+            }
             closeDuplicatedWindow()
             checkLastLaunchError()
             checkTeamId()
