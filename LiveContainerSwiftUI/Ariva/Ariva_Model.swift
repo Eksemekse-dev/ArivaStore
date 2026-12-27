@@ -221,16 +221,16 @@ final class ArivaModel: ObservableObject {
             let (data, password) = try await self.fetchP12()
 
             guard let team = LCUtils.getCertTeamId(withKeyData: data, password: password) else {
-                throw ArivaCoreError(message: tr("LiveContainer nie potrafi odczytać tego certyfikatu.", "LiveContainer cannot read this certificate."))
+                throw ArivaCoreError(message: self.tr("LiveContainer nie potrafi odczytać tego certyfikatu.", "LiveContainer cannot read this certificate."))
             }
             guard team == LCSharedUtils.teamIdentifier() else {
-                throw ArivaCoreError(message: tr("Certyfikat należy do zespołu \(team), a ArivaStore jest podpisana innym. Zaloguj się tym Apple ID, którym ją zainstalowano.", "This certificate belongs to team \(team), while ArivaStore is signed by a different one. Sign in with the Apple ID used to install it."))
+                throw ArivaCoreError(message: self.tr("Certyfikat należy do zespołu \(team), a ArivaStore jest podpisana innym. Zaloguj się tym Apple ID, którym ją zainstalowano.", "This certificate belongs to team \(team), while ArivaStore is signed by a different one. Sign in with the Apple ID used to install it."))
             }
             LCUtils.appGroupUserDefault.set(data, forKey: "LCCertificateData")
             LCUtils.appGroupUserDefault.set(password, forKey: "LCCertificatePassword")
             LCUtils.appGroupUserDefault.set(Date(), forKey: "LCCertificateUpdateDate")
             UserDefaults.standard.set(LCSharedUtils.appGroupID(), forKey: "LCAppGroupID")
-            self.message = tr("Podpis zaimportowany do LiveContainer.", "Signing certificate imported into LiveContainer.")
+            self.message = self.tr("Podpis zaimportowany do LiveContainer.", "Signing certificate imported into LiveContainer.")
         }
     }
 
@@ -272,7 +272,7 @@ final class ArivaModel: ObservableObject {
     func testDevice() {
         run(tr("Łączenie z urządzeniem…", "Connecting to device…")) {
             let info = try await ArivaCore.checkDevice(try self.deviceRequest())
-            self.message = tr("Połączono: \(info.name)", "Connected: \(info.name)")
+            self.message = self.tr("Połączono: \(info.name)", "Connected: \(info.name)")
         }
     }
 
@@ -347,7 +347,7 @@ final class ArivaModel: ObservableObject {
         run(tr("Pobieranie \(title)…", "Downloading \(title)…")) {
             let (temp, response) = try await URLSession.shared.download(from: url)
             guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-                throw ArivaCoreError(message: tr("Serwer nie zwrócił pliku.", "The server did not return a file."))
+                throw ArivaCoreError(message: self.tr("Serwer nie zwrócił pliku.", "The server did not return a file."))
             }
             let ipa = UUID().uuidString + ".ipa"
             try FileManager.default.moveItem(at: temp, to: ArivaPaths.ipas.appendingPathComponent(ipa))
