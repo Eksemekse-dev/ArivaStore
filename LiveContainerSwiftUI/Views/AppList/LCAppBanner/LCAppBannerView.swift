@@ -10,6 +10,7 @@ final class LCAppBannerRootView: UIView {
     static let bannerHeight: CGFloat = 88
 
     let runControl = LCAppBannerRunControl()
+    let multitaskControl = UIButton(type: .system)
 
     private let visualBackgroundView = UIView()
     private let iconImageView = UIImageView()
@@ -90,10 +91,21 @@ final class LCAppBannerRootView: UIView {
         detailStack.isAccessibilityElement = true
 
         runControl.translatesAutoresizingMaskIntoConstraints = false
+        multitaskControl.translatesAutoresizingMaskIntoConstraints = false
+        var multitaskConfiguration = UIButton.Configuration.filled()
+        multitaskConfiguration.image = UIImage(systemName: "macwindow.badge.plus")
+        multitaskConfiguration.imagePadding = 0
+        multitaskConfiguration.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0)
+        multitaskConfiguration.cornerStyle = .capsule
+        multitaskConfiguration.baseBackgroundColor = .tertiarySystemFill
+        multitaskConfiguration.baseForegroundColor = .label
+        multitaskControl.configuration = multitaskConfiguration
+        multitaskControl.accessibilityLabel = "lc.appBanner.multitask".loc
         addSubview(visualBackgroundView)
         addSubview(iconImageView)
         addSubview(detailStack)
         addSubview(runControl)
+        addSubview(multitaskControl)
 
         NSLayoutConstraint.activate([
             visualBackgroundView.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -107,8 +119,13 @@ final class LCAppBannerRootView: UIView {
             iconImageView.heightAnchor.constraint(equalToConstant: 60),
 
             detailStack.leadingAnchor.constraint(equalTo: iconImageView.trailingAnchor, constant: 10),
-            detailStack.trailingAnchor.constraint(lessThanOrEqualTo: runControl.leadingAnchor, constant: -10),
+            detailStack.trailingAnchor.constraint(lessThanOrEqualTo: multitaskControl.leadingAnchor, constant: -8),
             detailStack.centerYAnchor.constraint(equalTo: centerYAnchor),
+
+            multitaskControl.trailingAnchor.constraint(equalTo: runControl.leadingAnchor, constant: -8),
+            multitaskControl.centerYAnchor.constraint(equalTo: centerYAnchor),
+            multitaskControl.widthAnchor.constraint(equalToConstant: 36),
+            multitaskControl.heightAnchor.constraint(equalToConstant: 32),
 
             runControl.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
             runControl.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -159,6 +176,11 @@ final class LCAppBannerRootView: UIView {
         visualBackgroundView.backgroundColor = dynamicColors
             ? mainColor.withAlphaComponent(0.5)
             : (UIColor(named: "AppBannerBG") ?? .secondarySystemBackground)
+        if #available(iOS 16.0, *) {
+            multitaskControl.isHidden = model.uiClassicMode
+        } else {
+            multitaskControl.isHidden = true
+        }
         runControl.update(
             color: accentColor,
             isSigning: model.isSigningInProgress,
