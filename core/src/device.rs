@@ -154,7 +154,9 @@ impl Device {
                 }
                 let udid = values.pop().unwrap_or_default();
                 let name = values.pop().unwrap_or_default();
-                Ok(IdeviceInfo::new(name, udid))
+                let product_version = lockdown.get_value(Some("ProductVersion"), None).await
+                    .ok().and_then(|v| v.as_string().map(String::from)).unwrap_or_else(|| "18.0".to_string());
+                Ok(IdeviceInfo::new(name, udid, product_version))
             }
         }
     }
