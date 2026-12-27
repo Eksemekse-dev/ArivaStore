@@ -425,14 +425,16 @@ private enum ArivaAppJIT {
 /// Otwiera aplikację tą samą drogą co linki LiveContainera, z uwzględnieniem wyboru JIT.
 @available(iOS 16.0, *)
 @MainActor
-private func arivaOpen(_ app: LCAppModel, sharedModel: SharedModel, fail: @escaping (String) -> Void) {
+private func arivaOpen(_ app: LCAppModel, sharedModel: SharedModel, multitask: Bool = false, fail: @escaping (String) -> Void) {
     let defaults = UserDefaults.standard
     let choice = defaults.object(forKey: ArivaAppJIT.autoKey(app)) as? Bool
     if let choice {
         let script = defaults.string(forKey: ArivaAppJIT.scriptKey(app))
         Task {
             do {
-                if choice {
+                if multitask {
+                    try await app.runApp(forceJIT: false, multitask: true)
+                } else if choice {
                     try await app.runApp(arivaScript: script.map { ArivaJITScript.named($0) } ?? ArivaJITScript.selected)
                 } else {
                     try await app.runApp(forceJIT: false)
@@ -470,6 +472,14 @@ private struct ArivaInsideRow: View {
             }
             Spacer(minLength: 0)
             ArivaOptionsButton(action: options)
+            Button {
+                arivaOpen(app, sharedModel: sharedModel, multitask: true) { error = $0 }
+            } label: {
+                Image(systemName: "macwindow.on.rectangle")
+            }
+            .buttonStyle(ArivaPillStyle())
+            .disabled(app.isAppRunning)
+            .accessibilityLabel(model.tr("Wielozadaniowość", "Multitasking"))
             Button {
                 arivaOpen(app, sharedModel: sharedModel) { error = $0 }
             } label: {
