@@ -90,16 +90,6 @@ final class LCAppBannerRootView: UIView {
         detailStack.isAccessibilityElement = true
 
         runControl.translatesAutoresizingMaskIntoConstraints = false
-        multitaskControl.translatesAutoresizingMaskIntoConstraints = false
-        var multitaskConfiguration = UIButton.Configuration.filled()
-        multitaskConfiguration.image = UIImage(systemName: "macwindow.badge.plus")
-        multitaskConfiguration.imagePadding = 0
-        multitaskConfiguration.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0)
-        multitaskConfiguration.cornerStyle = .capsule
-        multitaskConfiguration.baseBackgroundColor = .tertiarySystemFill
-        multitaskConfiguration.baseForegroundColor = .label
-        multitaskControl.configuration = multitaskConfiguration
-        multitaskControl.accessibilityLabel = "lc.appBanner.multitask".loc
         addSubview(visualBackgroundView)
         addSubview(iconImageView)
         addSubview(detailStack)
