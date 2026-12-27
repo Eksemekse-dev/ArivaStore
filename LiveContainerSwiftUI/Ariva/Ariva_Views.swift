@@ -1057,6 +1057,12 @@ struct ArivaSettingsView: View {
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             .arivaField()
+            Button {
+                model.resetAnisetteState()
+            } label: {
+                Label(model.tr("Resetuj stan Anisette", "Reset Anisette state"), systemImage: "arrow.counterclockwise")
+            }
+            .buttonStyle(ArivaPillStyle(wide: true))
         }
         .arivaCard()
     }

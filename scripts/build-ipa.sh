@@ -8,7 +8,7 @@ export IPHONEOS_DEPLOYMENT_TARGET=16.0
 ./scripts/fetch-deps.sh
 
 rustup target add aarch64-apple-ios
-cargo build --manifest-path core/Cargo.toml --release --locked --target aarch64-apple-ios
+cargo build --manifest-path core/Cargo.toml --release --target aarch64-apple-ios
 
 # Wbudowany debugger JIT: StikJIT (MPL-2.0) w przypiętej rewizji.
 STIKJIT_REV=a9ccad90c7a8cb547f77ff338890e6633a65ac43

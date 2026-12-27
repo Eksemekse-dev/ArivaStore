@@ -136,7 +136,7 @@ final class ArivaModel: ObservableObject {
     private func signIn(password: String) async throws {
         let request: [String: Any] = [
             "data_dir": ArivaPaths.signing.path,
-            "email": email.trimmingCharacters(in: .whitespaces),
+            "email": email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
             "password": password,
             "anisette_url": anisetteURL.trimmingCharacters(in: .whitespaces),
             "client_info": clientInfo,
@@ -155,6 +155,22 @@ final class ArivaModel: ObservableObject {
             ArivaKeychain.delete()
             self.teamID = nil
         }
+    }
+
+    func resetAnisetteState() {
+        let fm = FileManager.default
+        let files = (try? fm.contentsOfDirectory(at: ArivaPaths.signing, includingPropertiesForKeys: nil)) ?? []
+        var removed = 0
+        for file in files where file.lastPathComponent.hasPrefix("ani_state") {
+            if (try? fm.removeItem(at: file)) != nil {
+                removed += 1
+            }
+        }
+        message = removed > 0
+            ? tr("Stan Anisette został zresetowany. Możesz teraz zalogować się ponownie.",
+                 "Anisette state has been reset. You can sign in again now.")
+            : tr("Brak zapisanego stanu Anisette do usunięcia.",
+                 "No saved Anisette state to remove.")
     }
 
     // MARK: Podpis dla LiveContainer

@@ -213,7 +213,8 @@ async fn login(req: LoginRequest, callback: AskFn, ctx: Ctx) -> Result<Value, St
         }));
     }
 
-    let mut account = AppleAccount::builder(&req.email)
+    let email = req.email.trim().to_lowercase();
+    let mut account = AppleAccount::builder(&email)
         .anisette_provider(anisette)
         .login(&req.password, move |params: TwoFactorCallbackParams| async move {
             // Czekanie na użytkownika nie może blokować wątków tokio.
@@ -234,7 +235,7 @@ async fn login(req: LoginRequest, callback: AskFn, ctx: Ctx) -> Result<Value, St
                 Ok(tokio::task::block_in_place(|| choose_certificate(certs)))
             })
         }));
-    let mut store: Store = SideloaderBuilder::new(developer, req.email.clone())
+    let mut store: Store = SideloaderBuilder::new(developer, email.clone())
         .team_selection(TeamSelection::First)
         .max_certs_behavior(certs)
         .storage(storage())
@@ -249,7 +250,7 @@ async fn login(req: LoginRequest, callback: AskFn, ctx: Ctx) -> Result<Value, St
     *session().lock().await = Some(store);
     *session_meta().lock().await = Some(SessionMeta {
         data_dir: req.data_dir,
-        email: req.email,
+        email,
     });
     Ok(result)
 }
@@ -307,7 +308,7 @@ fn has_memory_limit(profile: &plist::Dictionary) -> bool {
         .unwrap_or(false)
 }
 
-/// Podpisuje IPA; gdy Apple odmówi limitu pamięci, podpisuje jeszcze raz bez niego.
+/// Podpisuje IPA; `isideload` 1.0+ automatycznie odczytuje uprawnienia z pliku Mach-O.
 async fn sign_with_fallback<F, Fut>(
     store: &mut Store,
     team: &isideload::dev::teams::DeveloperTeam,
@@ -320,28 +321,18 @@ where
     F: Fn(f32) -> Fut + Clone,
     Fut: std::future::Future<Output = ()>,
 {
-    let mut memory_limit = req.increased_memory_limit;
-    loop {
-        // Podpisywanie zmienia pliki w miejscu, więc każda próba zaczyna od IPA.
-        let source = mods::prepare(&req.ipa_path, work, &req.mods)?;
-        let signed = store
-            .sign_app(
-                source,
-                Some(team.clone()),
-                memory_limit,
-                report.clone(),
-                None,
-                Some(udid),
-            )
-            .await;
-        match signed {
-            Ok((app, _)) => return Ok((app, memory_limit)),
-            Err(e) if memory_limit && e.to_string().contains("increased memory") => {
-                memory_limit = false;
-            }
-            Err(e) => return Err(format!("Podpisywanie nieudane: {e}")),
-        }
-    }
+    let source = mods::prepare(&req.ipa_path, work, &req.mods)?;
+    let (app, _) = store
+        .sign_app(
+            source,
+            Some(team.clone()),
+            report,
+            None,
+            Some(udid),
+        )
+        .await
+        .map_err(|e| format!("Podpisywanie nieudane: {e}"))?;
+    Ok((app, req.increased_memory_limit))
 }
 
 async fn install(req: InstallRequest, progress: ProgressFn, ctx: Ctx) -> Result<Value, String> {
