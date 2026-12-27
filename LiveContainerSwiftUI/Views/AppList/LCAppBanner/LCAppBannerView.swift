@@ -177,9 +177,11 @@ final class LCAppBannerRootView: UIView {
             ? mainColor.withAlphaComponent(0.5)
             : (UIColor(named: "AppBannerBG") ?? .secondarySystemBackground)
         if #available(iOS 16.0, *) {
-            multitaskControl.isHidden = model.uiClassicMode
+            multitaskControl.isEnabled = !model.uiClassicMode
+            multitaskControl.alpha = model.uiClassicMode ? 0.4 : 1
         } else {
-            multitaskControl.isHidden = true
+            multitaskControl.isEnabled = false
+            multitaskControl.alpha = 0.4
         }
         runControl.update(
             color: accentColor,
