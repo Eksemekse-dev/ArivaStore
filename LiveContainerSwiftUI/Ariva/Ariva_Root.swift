@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 // MARK: - Kolory
 
@@ -217,80 +216,7 @@ extension View {
     func arivaField() -> some View { modifier(ArivaFieldStyle()) }
 }
 
-// MARK: - Nagłówek i pasek zakładek
-
-struct ArivaLogo: View {
-    var body: some View {
-        Group {
-            if let image = Self.appIcon {
-                Image(uiImage: image).resizable().scaledToFill()
-            } else {
-                LinearGradient(colors: [Color(red: 0.05, green: 0.1, blue: 0.28), Color(red: 0.1, green: 0.2, blue: 0.45)],
-                               startPoint: .top, endPoint: .bottom)
-                    .overlay { Image(systemName: "paperplane.fill").foregroundColor(.white) }
-            }
-        }
-        .frame(width: 42, height: 42)
-        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-    }
-
-    private static var appIcon: UIImage? {
-        let icons = Bundle.main.infoDictionary?["CFBundleIcons"] as? [String: Any]
-        let primary = icons?["CFBundlePrimaryIcon"] as? [String: Any]
-        let files = primary?["CFBundleIconFiles"] as? [String]
-        return files?.last.flatMap { UIImage(named: $0) }
-    }
-}
-
-@available(iOS 16.0, *)
-struct ArivaHeader: View {
-    @EnvironmentObject var model: ArivaModel
-    @Environment(\.colorScheme) private var scheme
-    @State private var importing = false
-
-    var body: some View {
-        HStack(spacing: 10) {
-            ArivaLogo()
-            Text("Ariva Store")
-                .font(.system(size: 20, weight: .bold))
-                .foregroundColor(.arivaInk)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            Spacer(minLength: 4)
-            Button {
-                model.toggleDarkMode(currentScheme: scheme)
-            } label: {
-                Image(systemName: scheme == .dark ? "sun.max" : "moon")
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundColor(.arivaInk)
-                    .frame(width: 44, height: 44)
-                    .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.arivaLine) }
-            }
-            .accessibilityLabel(model.tr("Przełącz tryb ciemny", "Toggle dark mode"))
-            Button {
-                importing = true
-            } label: {
-                Label(model.tr("Zainstaluj .ipa", "Install .ipa"), systemImage: "square.and.arrow.up")
-                    .font(.system(size: 14, weight: .semibold))
-                    .lineLimit(1)
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 14)
-                    .frame(height: 44)
-                    .background(model.accentColor, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .shadow(color: model.accentColor.opacity(0.35), radius: 10, y: 6)
-            }
-            .disabled(model.busy != nil)
-        }
-        .padding(12)
-        .arivaGlass(26)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .fileImporter(isPresented: $importing,
-                      allowedContentTypes: [UTType(filenameExtension: "ipa") ?? .data]) { result in
-            if case .success(let url) = result { model.installFile(url) }
-        }
-    }
-}
+// MARK: - Pasek zakładek
 
 @available(iOS 16.0, *)
 struct ArivaTabBar: View {
@@ -308,6 +234,7 @@ struct ArivaTabBar: View {
         .padding(8)
         .arivaGlass(36)
         .padding(.horizontal, 12)
+        .padding(.top, 6)
         .padding(.bottom, 4)
     }
 
@@ -336,7 +263,7 @@ struct ArivaTabBar: View {
     }
 }
 
-/// Wspólny układ ekranu: przewijana treść pod nagłówkiem i nad paskiem zakładek.
+/// Wspólny układ ekranu: przewijana treść nad paskiem zakładek.
 @available(iOS 16.0, *)
 struct ArivaScreen<Content: View>: View {
     @ViewBuilder var content: () -> Content
@@ -344,17 +271,20 @@ struct ArivaScreen<Content: View>: View {
     var body: some View {
         ZStack {
             ArivaCanvas()
-            ScrollView {
-                VStack(spacing: 18) { content() }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                    .frame(maxWidth: 640)
-                    .frame(maxWidth: .infinity)
+            VStack(spacing: 0) {
+                ScrollView {
+                    VStack(spacing: 18) { content() }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 12)
+                        .padding(.bottom, 16)
+                        .frame(maxWidth: 640)
+                        .frame(maxWidth: .infinity)
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .clipped()
+                ArivaTabBar()
             }
-            .scrollDismissesKeyboard(.interactively)
         }
-        .safeAreaInset(edge: .top, spacing: 0) { ArivaHeader() }
-        .safeAreaInset(edge: .bottom, spacing: 0) { ArivaTabBar() }
     }
 }
 

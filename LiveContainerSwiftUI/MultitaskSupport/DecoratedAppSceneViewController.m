@@ -10,7 +10,7 @@
 
 @interface DecoratedAppSceneViewController()
 @property(nonatomic) NSArray* activatedVerticalConstraints;
-@property(nonatomic) NSString* dataUUID;
+@property(nonatomic, readwrite) NSString* dataUUID;
 @property(nonatomic) int pid;
 @property(nonatomic) CGRect originalFrame;
 @property(nonatomic) UIBarButtonItem *maximizeButton;
@@ -18,7 +18,19 @@
 @end
 
 @implementation DecoratedAppSceneViewController
+- (UIWindow *)targetWindow {
+    if (self.view.window) {
+        return self.view.window;
+    }
+    UIWindowScene *scene = (UIWindowScene *)UIApplication.sharedApplication.connectedScenes.anyObject;
+    return scene.keyWindow;
+}
+
 - (instancetype)initWindowName:(NSString*)windowName bundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID rootVC:(UIViewController*)rootVC {
+    return [self initWindowName:windowName bundleId:bundleId dataUUID:dataUUID rootVC:rootVC hideChrome:NO];
+}
+
+- (instancetype)initWindowName:(NSString*)windowName bundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID rootVC:(UIViewController*)rootVC hideChrome:(BOOL)hideChrome {
     self = [super initWithNibName:nil bundle:nil];
     self.view = [[UIStackView alloc] initWithFrame:self.view.frame];
     [MultitaskDockManager.shared.windowHostingView addSubview:self.view];
@@ -26,12 +38,17 @@
     
     _dataUUID = dataUUID;
     _scaleRatio = 1.0;
-    _isMaximized = [NSUserDefaults.lcUserDefaults boolForKey:@"LCLaunchMultitaskMaximized"];
+    _hideMultitaskChrome = hideChrome;
+    _isMaximized = hideChrome ? YES : [NSUserDefaults.lcUserDefaults boolForKey:@"LCLaunchMultitaskMaximized"];
     _appSceneVC = [[AppSceneViewController alloc] initWithBundleId:bundleId dataUUID:dataUUID delegate:self];
     self.title = windowName;
     [self setupDecoratedView];
     
-    [MultitaskDockManager.shared addRunningApp:windowName appUUID:dataUUID view:self.view];
+    if (_hideMultitaskChrome) {
+        [MultitaskDockManager.shared hideDock];
+    } else {
+        [MultitaskDockManager.shared addRunningApp:windowName appUUID:dataUUID view:self.view];
+    }
     
     NSArray *menuItems = @[
         [UIAction actionWithTitle:@"lc.multitask.copyPid".loc image:[UIImage systemImageNamed:@"doc.on.doc"] identifier:nil handler:^(UIAction * _Nonnull action) {
@@ -101,11 +118,20 @@
     CGPoint rootViewCenter = self.view.superview.center;
     frame.origin = CGPointMake(rootViewCenter.x - frame.size.width / 2, rootViewCenter.y - frame.size.height / 2);
     
-    if(_isMaximized) {
-        CGRect maxFrame = UIEdgeInsetsInsetRect(self.view.window.frame, self.view.window.safeAreaInsets);
+    UIWindow *targetWindow = [self targetWindow];
+    if (_hideMultitaskChrome) {
+        CGRect baseFrame = targetWindow ? targetWindow.frame : self.view.superview.bounds;
+        self.view.frame = baseFrame;
+        CGRect maxFrame = UIEdgeInsetsInsetRect(baseFrame, targetWindow ? targetWindow.safeAreaInsets : UIEdgeInsetsZero);
+        frame.origin.x /= MAX(1.0, maxFrame.size.width);
+        frame.origin.y /= MAX(1.0, maxFrame.size.height);
+        self.originalFrame = frame;
+    } else if (_isMaximized) {
+        CGRect baseFrame = targetWindow ? targetWindow.frame : self.view.superview.bounds;
+        CGRect maxFrame = UIEdgeInsetsInsetRect(baseFrame, targetWindow ? targetWindow.safeAreaInsets : UIEdgeInsetsZero);
         // save origin as normalized coordinates
-        frame.origin.x /= maxFrame.size.width;
-        frame.origin.y /= maxFrame.size.height;
+        frame.origin.x /= MAX(1.0, maxFrame.size.width);
+        frame.origin.y /= MAX(1.0, maxFrame.size.height);
         self.originalFrame = frame;
     } else {
         self.view.frame = frame;
@@ -119,7 +145,7 @@
     
     self.view.axis = UILayoutConstraintAxisVertical;
     self.view.backgroundColor = UIColor.systemBackgroundColor;
-    self.view.layer.cornerRadius = 10;
+    self.view.layer.cornerRadius = _hideMultitaskChrome ? 0 : 10;
     self.view.layer.masksToBounds = YES;
 
     self.navigationBar = navigationBar;
@@ -153,11 +179,12 @@
     resizeGesture.minimumNumberOfTouches = 1;
     resizeGesture.maximumNumberOfTouches = 1;
     self.resizeHandle = [[ResizeHandleView alloc] initWithFrame:CGRectMake(self.view.frame.size.width - navBarHeight, self.view.frame.size.height - navBarHeight, navBarHeight, navBarHeight)];
-    self.resizeHandle.alpha = _isMaximized ? 0.0 : 1.0;
+    self.resizeHandle.alpha = (_isMaximized || _hideMultitaskChrome) ? 0.0 : 1.0;
+    self.resizeHandle.hidden = _hideMultitaskChrome;
     [self.resizeHandle addGestureRecognizer:resizeGesture];
     [self.view addSubview:self.resizeHandle];
     
-    self.view.layer.borderWidth = _isMaximized ? 0.0 : 1.0;
+    self.view.layer.borderWidth = (_isMaximized || _hideMultitaskChrome) ? 0.0 : 1.0;
     self.view.layer.borderColor = UIColor.secondarySystemBackgroundColor.CGColor;
     
     [self addChildViewController:_appSceneVC];
@@ -329,7 +356,11 @@
     if(isManual || skipTerminationScreen) {
         
         MultitaskDockManager *dock = [MultitaskDockManager shared];
-        [dock removeRunningApp:self.dataUUID];
+        if (!self.hideMultitaskChrome) {
+            [dock removeRunningApp:self.dataUUID];
+        } else {
+            [dock showDockIfNeeded];
+        }
         
         self.view.layer.masksToBounds = NO;
         [UIView transitionWithView:self.view duration:0.4 options:UIViewAnimationOptionTransitionCurlUp animations:^{
@@ -389,7 +420,8 @@
         } else {
             [self updateWindowedFrameWithSettings:settings];
         }
-        CGRect newFrame = CGRectMake(0, 0, self.view.bounds.size.width, self.view.bounds.size.height - self.navigationBar.frame.size.height/self.scaleRatio);
+        CGFloat activeNavHeight = (self.hideMultitaskChrome || self.navigationBar.hidden) ? 0.0 : self.navigationBar.frame.size.height;
+        CGRect newFrame = CGRectMake(0, 0, self.view.bounds.size.width, self.view.bounds.size.height - activeNavHeight/self.scaleRatio);
         
         if(UIInterfaceOrientationIsLandscape(baseSettings.interfaceOrientation)) {
             settings.frame = CGRectMake(0, 0, newFrame.size.height, newFrame.size.width);
@@ -433,6 +465,7 @@
 
 
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+    if (self.hideMultitaskChrome) return;
     [self.view layoutIfNeeded];
     [UIView animateWithDuration:0.3 animations:^{
         BOOL bottomWindowBar = [change[NSKeyValueChangeNewKey] boolValue];
@@ -459,7 +492,7 @@
 }
 
 - (void)moveWindow:(UIPanGestureRecognizer*)sender {
-    if(_isMaximized) return;
+    if(_isMaximized || _hideMultitaskChrome) return;
     
     CGPoint point = [sender translationInView:self.view];
     [sender setTranslation:CGPointZero inView:self.view];
@@ -469,7 +502,7 @@
 }
 
 - (void)resizeWindow:(UIPanGestureRecognizer*)sender {
-    if(_isMaximized) return;
+    if(_isMaximized || _hideMultitaskChrome) return;
     
     CGPoint point = [sender translationInView:self.view];
     [sender setTranslation:CGPointZero inView:self.view];
@@ -487,11 +520,48 @@
     [self.view.superview bringSubviewToFront:self.view];
 }
 
+- (void)applyHideMultitaskChrome:(BOOL)hide {
+    if (_hideMultitaskChrome == hide) {
+        if (hide) {
+            [MultitaskDockManager.shared hideDock];
+        }
+        return;
+    }
+    _hideMultitaskChrome = hide;
+    MultitaskDockManager *dock = [MultitaskDockManager shared];
+    if (hide) {
+        [self updateOriginalFrame];
+        _isMaximized = YES;
+        self.view.layer.cornerRadius = 0;
+        self.view.layer.borderWidth = 0.0;
+        self.resizeHandle.alpha = 0.0;
+        self.resizeHandle.hidden = YES;
+        [dock removeRunningApp:self.dataUUID];
+        [dock hideDock];
+    } else {
+        self.view.layer.cornerRadius = 10;
+        self.view.layer.borderWidth = _isMaximized ? 0.0 : 1.0;
+        self.resizeHandle.hidden = NO;
+        self.resizeHandle.alpha = _isMaximized ? 0.0 : 1.0;
+        [dock addRunningApp:self.title appUUID:self.dataUUID view:self.view];
+        [dock showDock];
+    }
+    [self updateVerticalConstraints];
+    __weak typeof(self) weakSelf = self;
+    [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
+        if (weakSelf.isMaximized) {
+            [weakSelf updateMaximizedFrameWithSettings:settings];
+        } else {
+            [weakSelf updateWindowedFrameWithSettings:settings];
+        }
+    }];
+}
+
 - (void)updateVerticalConstraints {
     [self.view layoutIfNeeded];
     [UIView animateWithDuration:0.3 animations:^{
         BOOL bottomWindowBar = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCMultitaskBottomWindowBar"];
-        BOOL hideWindowBar = MultitaskDockManager.shared.isCollapsed && self.isMaximized;
+        BOOL hideWindowBar = self.hideMultitaskChrome || (MultitaskDockManager.shared.isCollapsed && self.isMaximized);
         CGFloat navBarHeight = hideWindowBar ? 0 : 44;
         self.navigationBar.alpha = hideWindowBar ? 0 : 1;
         self.navigationBar.hidden = hideWindowBar;
@@ -527,8 +597,9 @@
 
 - (UIEdgeInsets)updateMaximizedSafeAreaWithSettings:(UIMutableApplicationSceneSettings *)settings {
     BOOL bottomWindowBar = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCMultitaskBottomWindowBar"];
-    UIEdgeInsets safeAreaInsets = self.view.window.safeAreaInsets;
-    if(self.navigationBar.hidden) {
+    UIWindow *targetWindow = [self targetWindow];
+    UIEdgeInsets safeAreaInsets = targetWindow ? targetWindow.safeAreaInsets : UIEdgeInsetsZero;
+    if(self.navigationBar.hidden || self.hideMultitaskChrome) {
         settings.peripheryInsets = safeAreaInsets;
         safeAreaInsets = UIEdgeInsetsZero;
     } else if(bottomWindowBar) {
@@ -559,7 +630,9 @@
 }
 
 - (void)updateMaximizedFrameWithSettings:(UIMutableApplicationSceneSettings *)settings {
-    CGRect maxFrame = UIEdgeInsetsInsetRect(self.view.window.frame, [self updateMaximizedSafeAreaWithSettings:settings]);
+    UIWindow *targetWindow = [self targetWindow];
+    CGRect baseFrame = targetWindow ? targetWindow.frame : self.view.superview.bounds;
+    CGRect maxFrame = UIEdgeInsetsInsetRect(baseFrame, [self updateMaximizedSafeAreaWithSettings:settings]);
     self.view.frame = maxFrame;
 }
 

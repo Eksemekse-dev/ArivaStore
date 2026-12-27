@@ -10,9 +10,13 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic) UIView *resizeHandle;
 @property(nonatomic) UIView* contentView;
 
+@property(nonatomic, readonly) NSString* dataUUID;
 @property(nonatomic) BOOL isMaximized;
+@property(nonatomic) BOOL hideMultitaskChrome;
 @property(nonatomic) CGFloat scaleRatio;
 - (instancetype)initWindowName:(NSString*)windowName bundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID rootVC:(UIViewController*)rootVC;
+- (instancetype)initWindowName:(NSString*)windowName bundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID rootVC:(UIViewController*)rootVC hideChrome:(BOOL)hideChrome;
+- (void)applyHideMultitaskChrome:(BOOL)hide;
 - (void)minimizeWindow;
 - (void)minimizeWindowPiP;
 - (void)unminimizeWindowPiP;

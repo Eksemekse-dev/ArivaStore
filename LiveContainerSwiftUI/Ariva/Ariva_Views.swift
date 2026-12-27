@@ -21,6 +21,7 @@ struct ArivaIcon: View {
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: size * 0.23, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: size * 0.23, style: .continuous).strokeBorder(Color.arivaLine, lineWidth: 0.5) }
     }
 }
 
@@ -422,18 +423,19 @@ private enum ArivaAppJIT {
     static func scriptKey(_ app: LCAppModel) -> String { "arivaScript." + (app.appInfo.relativeBundlePath ?? "") }
 }
 
-/// Otwiera aplikację tą samą drogą co linki LiveContainera, z uwzględnieniem wyboru JIT.
+/// Otwiera aplikację z uwzględnieniem wyboru JIT (tryb normalny JIT działa na pełnym ekranie bez nakładek wielozadaniowości).
 @available(iOS 16.0, *)
 @MainActor
 private func arivaOpen(_ app: LCAppModel, sharedModel: SharedModel, fail: @escaping (String) -> Void) {
     let defaults = UserDefaults.standard
     let choice = defaults.object(forKey: ArivaAppJIT.autoKey(app)) as? Bool
-    if let choice {
+    let useBuiltInJIT = choice ?? (ArivaJITEngine.launchWithBuiltIn ? true : nil)
+    if let useBuiltInJIT {
         let script = defaults.string(forKey: ArivaAppJIT.scriptKey(app))
         Task {
             do {
-                if choice {
-                    try await app.runApp(arivaScript: script.map { ArivaJITScript.named($0) } ?? ArivaJITScript.selected)
+                if useBuiltInJIT {
+                    try await app.runApp(multitask: false, arivaScript: script.map { ArivaJITScript.named($0) } ?? ArivaJITScript.selected, chromelessFullscreen: true)
                 } else {
                     try await app.runApp(forceJIT: false)
                 }
@@ -449,6 +451,26 @@ private func arivaOpen(_ app: LCAppModel, sharedModel: SharedModel, fail: @escap
     link.queryItems = [URLQueryItem(name: "bundle-name", value: app.appInfo.relativeBundlePath)]
     sharedModel.selectedTab = .apps
     sharedModel.deepLink = link.url
+}
+
+/// Otwiera aplikację w trybie wielozadaniowości z pełnymi kontrolkami (oraz aktywuje JIT, jeśli jest włączony dla tej aplikacji).
+@available(iOS 16.0, *)
+@MainActor
+private func arivaOpenMultitask(_ app: LCAppModel, scriptName: String? = nil, forceJIT: Bool? = nil, fail: @escaping (String) -> Void) {
+    let defaults = UserDefaults.standard
+    let useJIT = forceJIT ?? (defaults.object(forKey: ArivaAppJIT.autoKey(app)) as? Bool ?? ArivaJITEngine.launchWithBuiltIn)
+    let script = scriptName ?? defaults.string(forKey: ArivaAppJIT.scriptKey(app))
+    Task {
+        do {
+            if useJIT {
+                try await app.runApp(multitask: true, arivaScript: script.map { ArivaJITScript.named($0) } ?? ArivaJITScript.selected, chromelessFullscreen: false)
+            } else {
+                try await app.runApp(multitask: true, forceJIT: false, chromelessFullscreen: false)
+            }
+        } catch {
+            fail(error.localizedDescription)
+        }
+    }
 }
 
 @available(iOS 16.0, *)
@@ -483,6 +505,23 @@ private struct ArivaInsideRow: View {
             .disabled(app.isAppRunning)
         }
         .padding(14)
+        .contextMenu {
+            Button {
+                arivaOpen(app, sharedModel: sharedModel) { error = $0 }
+            } label: {
+                Label(model.tr("Otwórz", "Open"), systemImage: "play.fill")
+            }
+            Button {
+                arivaOpenMultitask(app) { error = $0 }
+            } label: {
+                Label(model.tr("Wielozadaniowość", "Multitask"), systemImage: "macwindow.badge.plus")
+            }
+            Button {
+                options()
+            } label: {
+                Label(model.tr("Opcje", "Options"), systemImage: "slider.horizontal.3")
+            }
+        }
         .alert("ArivaStore", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -558,7 +597,7 @@ private struct ArivaInsideSheet: View {
                 HStack(spacing: 10) {
                     Button {
                         Task {
-                            do { try await app.runApp(arivaScript: .named(script)) } catch { self.error = error.localizedDescription }
+                            do { try await app.runApp(multitask: false, arivaScript: .named(script), chromelessFullscreen: true) } catch { self.error = error.localizedDescription }
                         }
                     } label: {
                         Label(model.tr("Aktywuj JIT", "Enable JIT"), systemImage: "bolt")
@@ -572,6 +611,13 @@ private struct ArivaInsideSheet: View {
                     }
                     .buttonStyle(ArivaPillStyle(filled: true, wide: true))
                 }
+                Button {
+                    dismiss()
+                    arivaOpenMultitask(app, scriptName: script, forceJIT: autoJIT) { model.message = $0 }
+                } label: {
+                    Label(model.tr("Wielozadaniowość", "Multitask"), systemImage: "macwindow.badge.plus")
+                }
+                .buttonStyle(ArivaPillStyle(wide: true))
                 Button(role: .destructive) { deleting = true } label: {
                     Label(model.tr("Usuń aplikację", "Delete app"), systemImage: "trash")
                 }
@@ -755,6 +801,7 @@ struct ArivaSettingsView: View {
     @Environment(\.colorScheme) private var scheme
     @State private var password = ""
     @State private var importing = false
+    @State private var showingMultitaskSettings = false
     @AppStorage(ArivaBackground.enabledKey) private var backgroundRefresh = true
     @AppStorage("arivaBuiltInJIT") private var builtInJIT = false
     @AppStorage("arivaJITScript") private var script = "universal.js"
@@ -775,6 +822,16 @@ struct ArivaSettingsView: View {
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
             if case .success(let url) = result { model.importPairing(from: url) }
+        }
+        .sheet(isPresented: $showingMultitaskSettings) {
+            NavigationStack {
+                LCMultitaskSettingView()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button(model.tr("Gotowe", "Done")) { showingMultitaskSettings = false }
+                        }
+                    }
+            }
         }
     }
 
@@ -865,6 +922,13 @@ struct ArivaSettingsView: View {
                 Text(model.tr("Domyślny skrypt .js", "Default .js script")).font(.system(size: 13)).foregroundColor(.arivaMuted)
                 ArivaScriptPicker(script: $script)
             }
+            Divider()
+            Button {
+                showingMultitaskSettings = true
+            } label: {
+                Label(model.tr("Wielozadaniowość", "Multitask"), systemImage: "macwindow.badge.plus")
+            }
+            .buttonStyle(ArivaPillStyle(wide: true))
             Divider()
             Toggle(model.tr("Zwiększony limit pamięci", "Increased memory limit"), isOn: model.$increasedMemoryLimit)
                 .font(.system(size: 15, weight: .medium))

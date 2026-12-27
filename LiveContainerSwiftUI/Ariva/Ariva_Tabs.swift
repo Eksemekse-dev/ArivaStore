@@ -272,7 +272,7 @@ struct ArivaJITView: View {
         let chosen = ArivaJITScript.named(script)
         if let app = target.app {
             Task {
-                do { try await app.runApp(arivaScript: chosen) } catch { launchError = error.localizedDescription }
+                do { try await app.runApp(multitask: false, arivaScript: chosen, chromelessFullscreen: true) } catch { launchError = error.localizedDescription }
             }
         } else if let id = target.bundleID {
             sessions.start("JIT: \(target.name)", target: ["bundleID": id], script: chosen)

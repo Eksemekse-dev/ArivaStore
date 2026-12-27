@@ -446,6 +446,14 @@ class AppInfoProvider {
         }
     }
     
+    @objc public func showDockIfNeeded() {
+        DispatchQueue.main.async {
+            if !self.apps.isEmpty {
+                self.showDock()
+            }
+        }
+    }
+
     @objc public func showDock() {
         guard isDockEnabled() else { return }
         guard !isVisible, let hostingController = hostingController else { return }
@@ -588,13 +596,16 @@ class AppInfoProvider {
     }
     
     // Find and bring corresponding multitask view to front
-    func bringMultitaskViewToFront(uuid: String, from center: CGPoint? = nil) -> Bool {
+    func bringMultitaskViewToFront(uuid: String, from center: CGPoint? = nil, hideChrome: Bool? = nil) -> Bool {
         guard let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene else {
             return false
         }
 
         for window in windowScene.windows {
             if let targetView = findMultitaskView(in: window, withUUID: uuid) {
+                if let hideChrome, let decoratedVC = targetView._viewDelegate() as? DecoratedAppSceneViewController {
+                    decoratedVC.applyHideMultitaskChrome(hideChrome)
+                }
                 passURLSchemeToView(targetView)
                 animateViewAppearance(targetView, from: center, in: window)
                 return true
@@ -617,6 +628,12 @@ class AppInfoProvider {
         let isHidden = view.isHidden || view.alpha < 0.1
         let decoratedVC = view._viewDelegate() as? DecoratedAppSceneViewController
         let isMaximized = decoratedVC?.isMaximized ?? false
+        
+        if decoratedVC?.hideMultitaskChrome == true {
+            self.hideDock()
+        } else if !self.apps.isEmpty && !self.isVisible {
+            self.showDock()
+        }
         
         // when a fullscreen multitask app is brought to front, optionally hide other windows
         if UserDefaults.lcShared().bool(forKey: "LCMaxOneAppOnStage") && isMaximized {
@@ -675,9 +692,15 @@ class AppInfoProvider {
         }
     }
     
-    // Recursively find multitask view
+    // Recursively find multitask view (including chromeless fullscreen JIT windows)
     private func findMultitaskView(in view: UIView, withUUID uuid: String) -> UIView? {
-        apps.first { $0.appUUID == uuid }?.view
+        if let appView = apps.first(where: { $0.appUUID == uuid })?.view {
+            return appView
+        }
+        return windowHostingView.subviews.first { candidate in
+            guard let vc = candidate._viewDelegate() as? DecoratedAppSceneViewController else { return false }
+            return vc.dataUUID == uuid
+        }
     }
     
     // Get view's dataUUID property through reflection
