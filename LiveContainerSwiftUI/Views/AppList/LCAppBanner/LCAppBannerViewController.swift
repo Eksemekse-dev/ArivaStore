@@ -92,13 +92,6 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
     }
 
     @objc private func runButtonTapped() {
-        // Only Ariva's built-in JIT gets a launch-mode picker. Other apps keep
-        // the original launch path and their existing multitasking behavior.
-        if ArivaJITEngine.launchWithBuiltIn {
-            presentJITLaunchModePicker()
-            return
-        }
-
         if #available(iOS 16.0, *),
            let currentDataFolder = configuration.model.uiSelectedContainer?.folderName,
            MultitaskManager.isUsing(container: currentDataFolder) {
@@ -112,6 +105,13 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
             if found {
                 return
             }
+        }
+
+        // Only Ariva's built-in JIT gets a launch-mode picker. Other apps keep
+        // the original launch path and their existing multitasking behavior.
+        if ArivaJITEngine.launchWithBuiltIn {
+            presentJITLaunchModePicker()
+            return
         }
 
         Task { [weak self] in
