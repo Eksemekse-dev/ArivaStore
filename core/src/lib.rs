@@ -213,6 +213,16 @@ async fn login(req: LoginRequest, callback: AskFn, ctx: Ctx) -> Result<Value, St
         }));
     }
 
+    let ani_desc = if req.anisette_url.trim().is_empty() {
+        "default"
+    } else {
+        req.anisette_url.trim()
+    };
+    let client_desc = if !req.client_info.is_empty() && !req.user_agent.is_empty() {
+        "override"
+    } else {
+        "default"
+    };
     let email = req.email.trim().to_lowercase();
     let mut account = AppleAccount::builder(&email)
         .anisette_provider(anisette)
@@ -223,7 +233,7 @@ async fn login(req: LoginRequest, callback: AskFn, ctx: Ctx) -> Result<Value, St
             }))
         })
         .await
-        .map_err(|e| format!("Logowanie nieudane: {e}"))?;
+        .map_err(|e| format!("Logowanie nieudane: {e}\n[isideload=1.0.2-ariva, anisette={ani_desc}, client={client_desc}]"))?;
 
     let developer = DeveloperSession::from_account(&mut account)
         .await

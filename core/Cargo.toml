@@ -11,7 +11,7 @@ crate-type = ["staticlib", "rlib"]
 [dependencies]
 # Logowanie Apple ID, certyfikaty, App ID, profile i podpisywanie (MIT).
 # Przypięta rewizja: po zmianach po stronie Apple wystarczy ją podbić.
-isideload = { git = "https://github.com/nab138/isideload", rev = "29395333e5142c28032e1edeeaafa3913bf68350", default-features = false, features = ["fs-storage", "install", "tokio-mt"] }
+isideload = { path = "deps/isideload", default-features = false, features = ["fs-storage", "install", "tokio-mt"] }
 # Połączenie z urządzeniem (MIT).
 idevice = { version = "0.1.68", default-features = false, features = ["ring", "tcp", "afc", "installation_proxy", "misagent", "remote_pairing", "rsd", "tunnel_tcp_stack"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync"] }
