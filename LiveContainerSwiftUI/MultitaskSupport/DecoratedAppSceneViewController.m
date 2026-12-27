@@ -26,12 +26,24 @@
     
     _dataUUID = dataUUID;
     _scaleRatio = 1.0;
-    _isMaximized = [NSUserDefaults.lcUserDefaults boolForKey:@"LCLaunchMultitaskMaximized"];
+    BOOL arivaJITFullscreen = [[NSUserDefaults.lcSharedDefaults stringForKey:@"LCArivaJITFullscreenUUID"] isEqualToString:dataUUID];
+    if (arivaJITFullscreen) {
+        [NSUserDefaults.lcSharedDefaults removeObjectForKey:@"LCArivaJITFullscreenUUID"];
+    }
+    _isMaximized = arivaJITFullscreen || [NSUserDefaults.lcUserDefaults boolForKey:@"LCLaunchMultitaskMaximized"];
     _appSceneVC = [[AppSceneViewController alloc] initWithBundleId:bundleId dataUUID:dataUUID delegate:self];
     self.title = windowName;
     [self setupDecoratedView];
+    if (arivaJITFullscreen) {
+        self.navigationBar.hidden = YES;
+    }
     
     [MultitaskDockManager.shared addRunningApp:windowName appUUID:dataUUID view:self.view];
+    if (arivaJITFullscreen) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [MultitaskDockManager.shared hideDock];
+        });
+    }
     
     NSArray *menuItems = @[
         [UIAction actionWithTitle:@"lc.multitask.copyPid".loc image:[UIImage systemImageNamed:@"doc.on.doc"] identifier:nil handler:^(UIAction * _Nonnull action) {
