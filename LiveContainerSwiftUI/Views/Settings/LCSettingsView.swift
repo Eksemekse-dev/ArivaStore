@@ -57,6 +57,7 @@ struct LCSettingsView: View {
     @AppStorage("LCSideJITServerAddress", store: LCUtils.appGroupUserDefault) var sideJITServerAddress : String = ""
     @AppStorage("LCDeviceUDID", store: LCUtils.appGroupUserDefault) var deviceUDID: String = ""
     @AppStorage("LCJITEnablerType", store: LCUtils.appGroupUserDefault) var JITEnabler: JITEnablerType = .SideJITServer
+    @AppStorage("arivaBuiltInJIT") private var builtInJIT = true
     
     @State var store : Store = .Unknown
     
@@ -174,6 +175,16 @@ struct LCSettingsView: View {
                             Spacer()
                             TextField("", text: $deviceUDID)
                                 .multilineTextAlignment(.trailing)
+                        }
+                    }
+                    if #available(iOS 17.4, *) {
+                        Toggle(isOn: $builtInJIT) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("lc.settings.arivaBuiltInJIT".loc)
+                                Text("lc.settings.arivaBuiltInJITDesc".loc)
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
                     Picker(selection: $JITEnabler) {
