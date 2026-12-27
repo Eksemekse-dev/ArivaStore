@@ -40,6 +40,7 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
 
         preferredContentSize = CGSize(width: 0, height: LCAppBannerRootView.bannerHeight)
         bannerView.runControl.addTarget(self, action: #selector(runButtonTapped), for: .touchUpInside)
+        bannerView.multitaskControl.addTarget(self, action: #selector(multitaskButtonTapped), for: .touchUpInside)
         bannerView.addInteraction(UIContextMenuInteraction(delegate: self))
 
         let doubleTapGesture = UITapGestureRecognizer(target: self, action: #selector(bannerDoubleTapped))
@@ -107,41 +108,16 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
             }
         }
 
-        // Only Ariva's built-in JIT gets a launch-mode picker. Other apps keep
-        // the original launch path and their existing multitasking behavior.
-        if ArivaJITEngine.launchWithBuiltIn {
-            presentJITLaunchModePicker()
-            return
-        }
-
+        // Standard launch: JIT is handled automatically by the selected engine.
         Task { [weak self] in
             await self?.runApp()
         }
     }
 
-    private func presentJITLaunchModePicker() {
-        let alert = UIAlertController(
-            title: "lc.appBanner.jitLaunchModeTitle".loc,
-            message: "lc.appBanner.jitLaunchModeMessage".loc,
-            preferredStyle: .actionSheet
-        )
-        alert.addAction(UIAlertAction(title: "lc.appBanner.run".loc, style: .default) { [weak self] _ in
-            Task { [weak self] in
-                await self?.runApp(multitask: false)
-            }
-        })
-        alert.addAction(UIAlertAction(title: "lc.appBanner.multitask".loc, style: .default) { [weak self] _ in
-            Task { [weak self] in
-                await self?.runApp(multitask: true)
-            }
-        })
-        alert.addAction(UIAlertAction(title: "lc.common.cancel".loc, style: .cancel))
-
-        if let popover = alert.popoverPresentationController {
-            popover.sourceView = bannerView.runControl
-            popover.sourceRect = bannerView.runControl.bounds
+    @objc private func multitaskButtonTapped() {
+        Task { [weak self] in
+            await self?.runApp(multitask: true)
         }
-        present(alert, animated: true)
     }
 
     private func runApp(multitask: Bool? = nil) async {
@@ -193,15 +169,13 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
             })
         }
 
-        // Multitask Toggle
-        if #available(iOS 16.0, *) {
-            let shouldLaunchInMultitaskMode = model.shouldLaunchInMultitaskMode
+        if #available(iOS 16.0, *), !model.uiClassicMode {
             sectionChildren.append(UIAction(
-                title: shouldLaunchInMultitaskMode ? "lc.appBanner.run".loc : "lc.appBanner.multitask".loc,
-                image: UIImage(systemName: shouldLaunchInMultitaskMode ? "play.fill" : "macwindow.badge.plus")
+                title: "lc.appBanner.multitask".loc,
+                image: UIImage(systemName: "macwindow.badge.plus")
             ) { [weak self] _ in
                 Task { [weak self] in
-                    await self?.runApp(multitask: !shouldLaunchInMultitaskMode)
+                    await self?.runApp(multitask: true)
                 }
             })
         }
