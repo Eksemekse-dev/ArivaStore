@@ -59,6 +59,8 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     @StateObject private var installUrlInput = InputHelper()
     
     @State private var jitLog = ""
+    @State private var appPendingJITPrompt: LCAppModel?
+    @State private var showJITInstallPrompt = false
     @StateObject private var jitAlert = YesNoHelper()
     
     @StateObject private var runWhenMultitaskAlert = YesNoHelper()
@@ -294,6 +296,17 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             })
         } message: {
             Text(errorInfo)
+        }
+        .alert("lc.appList.autoJITPromptTitle".loc, isPresented: $showJITInstallPrompt) {
+            Button("lc.appList.autoJITEnable".loc) {
+                appPendingJITPrompt?.uiIsJITNeeded = true
+                appPendingJITPrompt = nil
+            }
+            Button("lc.appList.autoJITSkip".loc, role: .cancel) {
+                appPendingJITPrompt = nil
+            }
+        } message: {
+            Text("lc.appList.autoJITPromptMessage".loc)
         }
         .betterFileImporter(isPresented: $choosingIPA, types: [.ipa, .tipa], multiple: false, callback: { fileUrls in
             Task { await startInstallApp(fileUrls[0]) }
@@ -743,6 +756,8 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             } else {
                 let newAppModel = LCAppModel(appInfo: finalNewApp, delegate: self)
                 sharedModel.apps.append(newAppModel)
+                appPendingJITPrompt = newAppModel
+                showJITInstallPrompt = true
                 
                 // add url schemes
                 if let urlSchemes = finalNewApp.urlSchemes(), urlSchemes.count > 0 {
