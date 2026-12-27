@@ -255,7 +255,9 @@ class LCAppModel: ObservableObject, Hashable {
             guard classicMode == 0 else {
                 throw "Wbudowany JIT nie działa w trybie klasycznym tej aplikacji."
             }
-            // Keep the selected launch mode: standard JIT or multitasking.
+            // JIT requires a dedicated LiveProcess window. Reuse LC's existing
+            // multitasking window, but ask it to open maximized with its chrome hidden.
+            multitask = true
         }
         
         if MultitaskManager.isMultitasking() || multitask,
@@ -378,8 +380,10 @@ class LCAppModel: ObservableObject, Hashable {
                     guard #available(iOS 17.4, *) else {
                         throw "Wbudowany JIT w trybie wielozadaniowym wymaga iOS 17.4 lub nowszego."
                     }
-                    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                        LCUtils.launchMultitaskGuestApp(appInfo.displayName()) { pidNumber, error in
+                    LCUtils.appGroupUserDefault.set(currentDataFolder, forKey: "LCArivaJITFullscreenUUID")
+                    do {
+                        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                            LCUtils.launchMultitaskGuestApp(appInfo.displayName()) { pidNumber, error in
                             if let error {
                                 continuation.resume(throwing: error)
                                 return
@@ -393,6 +397,9 @@ class LCAppModel: ObservableObject, Hashable {
                                 continuation.resume()
                             }
                         }
+                    } catch {
+                        LCUtils.appGroupUserDefault.removeObject(forKey: "LCArivaJITFullscreenUUID")
+                        throw error
                     }
                 } else {
                     await MainActor.run {
