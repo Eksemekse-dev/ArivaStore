@@ -161,22 +161,6 @@ struct LCSettingsView: View {
                 }
                 
                 Section {
-                    if JITEnabler == .SideJITServer || JITEnabler == .JITStreamerEBLegacy {
-                        HStack {
-                            Text("lc.settings.JitAddress".loc)
-                            Spacer()
-                            TextField(JITEnabler == .SideJITServer ? "http://x.x.x.x:8080" : "http://[fd00::]:9172", text: $sideJITServerAddress)
-                                .multilineTextAlignment(.trailing)
-                        }
-                    }
-                    if JITEnabler == .SideJITServer {
-                        HStack {
-                            Text("lc.settings.JitUDID".loc)
-                            Spacer()
-                            TextField("", text: $deviceUDID)
-                                .multilineTextAlignment(.trailing)
-                        }
-                    }
                     if #available(iOS 17.4, *) {
                         Toggle(isOn: $builtInJIT) {
                             VStack(alignment: .leading, spacing: 3) {
@@ -187,12 +171,30 @@ struct LCSettingsView: View {
                             }
                         }
                     }
-                    Picker(selection: $JITEnabler) {
-                        ForEach(JITEnablerType.allCases) { enablerType in
-                            Text(enablerType.displayName).tag(enablerType)
+                    if !builtInJIT {
+                        if JITEnabler == .SideJITServer || JITEnabler == .JITStreamerEBLegacy {
+                            HStack {
+                                Text("lc.settings.JitAddress".loc)
+                                Spacer()
+                                TextField(JITEnabler == .SideJITServer ? "http://x.x.x.x:8080" : "http://[fd00::]:9172", text: $sideJITServerAddress)
+                                    .multilineTextAlignment(.trailing)
+                            }
                         }
-                    } label: {
-                        Text("lc.settings.jitEnabler".loc)
+                        if JITEnabler == .SideJITServer {
+                            HStack {
+                                Text("lc.settings.JitUDID".loc)
+                                Spacer()
+                                TextField("", text: $deviceUDID)
+                                    .multilineTextAlignment(.trailing)
+                            }
+                        }
+                        Picker(selection: $JITEnabler) {
+                            ForEach(JITEnablerType.allCases) { enablerType in
+                                Text(enablerType.displayName).tag(enablerType)
+                            }
+                        } label: {
+                            Text("lc.settings.jitEnabler".loc)
+                        }
                     }
 
                 } header: {
