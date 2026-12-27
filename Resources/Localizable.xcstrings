@@ -6393,6 +6393,12 @@
             "state" : "needs_review",
             "value" : "相容模式"
           }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tryb zgodności (eksperymentalny)"
+          }
         }
       }
     },
@@ -6403,6 +6409,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "(Experimental) Guides the system to display the app at the appropriate resolution. On iPad OS, the app will be displayed in iPhone mode if it does not natively support iPad."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "(Eksperymentalne) Wskazuje systemowi, aby wyświetlał aplikację w odpowiedniej rozdzielczości. Na iPadzie aplikacja zostanie wyświetlona w trybie iPhone’a, jeśli natywnie nie obsługuje iPada."
           }
         }
       }
@@ -6628,6 +6640,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "修復后台處理任務"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Napraw zadania działające w tle"
           }
         }
       }
@@ -7448,6 +7466,12 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "啟用 App 輔助處理程序"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Obsługa procesów pomocniczych"
           }
         }
       }
@@ -8720,6 +8744,12 @@
             "state" : "translated",
             "value" : "32-bit emulator"
           }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Emulator 32-bitowy"
+          }
         }
       }
     },
@@ -8849,6 +8879,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "签名工具"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Metoda podpisywania"
           }
         }
       }
@@ -18292,6 +18328,12 @@
             "state" : "translated",
             "value" : "無法載入測試動態連結庫，這可能是由於證書出現問題。請嘗試：1. 重新打開%@；2. 刷新%@；3. 如果仍有問題，請嘗試重新修補%@。"
           }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie udało się załadować biblioteki testowej. Może to oznaczać problem z certyfikatem. Spróbuj: 1. Otworzyć ponownie %@; 2. Odświeżyć wszystkie aplikacje w %@; 3. Ponownie załatać %@ i spróbować jeszcze raz."
+          }
         }
       }
     },
@@ -21196,6 +21238,12 @@
             "state" : "translated",
             "value" : "預設簽署工具"
           }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Domyślna metoda podpisywania"
+          }
         }
       }
     },
@@ -22806,6 +22854,12 @@
             "state" : "translated",
             "value" : "向LiveContainer加載模組"
           }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ładuj poprawki również do LiveContainer"
+          }
         }
       }
     },
@@ -22870,6 +22924,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "LiveContainer 會載入放入全域模組資料夾的模組。"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Umieść poprawki w globalnym folderze „Tweaks”, a LiveContainer je załaduje."
           }
         }
       }
@@ -23433,7 +23493,7 @@
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "JIT-Less"
+            "value" : "Bez JIT"
           }
         },
         "pt-BR" : {
@@ -27191,6 +27251,12 @@
             "state" : "translated",
             "value" : "Default 32-bit emulator"
           }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Domyślny emulator 32-bitowy"
+          }
         }
       }
     },
@@ -27243,6 +27309,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "若AltSign签名遇到问题，可尝试使用ZSign，反之亦然。切换签名工具后请重启LiveContainer。"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jeśli AltSign zgłasza błąd, spróbuj ZSign i odwrotnie. Po zmianie metody podpisywania uruchom ponownie LiveContainer."
           }
         }
       }
@@ -29719,6 +29791,12 @@
             "state" : "translated",
             "value" : "推荐源"
           }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Polecane źródła"
+          }
         }
       }
     },
@@ -29747,6 +29825,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "无可用的推荐源。"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brak dostępnych polecanych źródeł."
           }
         }
       }
@@ -30555,6 +30639,12 @@
             "state" : "translated",
             "value" : "应用本体"
           }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pakiet aplikacji"
+          }
         }
       }
     },
@@ -31117,7 +31207,7 @@
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tweaks"
+            "value" : "Modyfikacje"
           }
         },
         "ru" : {
@@ -32717,6 +32807,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "執行程式"
+          }
+        }
+      }
+    },
+    "lc.appBanner.jitLaunchModeTitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sposób uruchomienia JIT"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "JIT launch mode"
+          }
+        }
+      }
+    },
+    "lc.appBanner.jitLaunchModeMessage" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wybierz, czy aplikacja ma zostać uruchomiona standardowo, czy w trybie wielozadaniowości."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose whether to launch the app normally or in multitasking mode."
           }
         }
       }
