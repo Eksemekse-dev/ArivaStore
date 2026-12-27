@@ -36,23 +36,23 @@ struct LCTabView: View {
         TabView(selection: tabSelection) {
             if #available(iOS 16.0, *) {
                 ArivaStoreView()
-                    .tabItem { Label(arivaModel.tr("Sklep", "Store"), systemImage: "bag") }
+                    .tabItem { Label("Sklep", systemImage: "bag") }
                     .tag(LCTabIdentifier.ariva)
             }
             LCAppListView()
                 .tabItem {
-                    Label(arivaModel.tr("Biblioteka", "Library"), systemImage: "square.stack.3d.up.fill")
+                    Label("Aplikacje LC", systemImage: "square.stack.3d.up.fill")
                 }
                 .tag(LCTabIdentifier.apps)
             if #available(iOS 16.0, *) {
                 ArivaInstallView()
-                    .tabItem { Label(arivaModel.tr("Instaluj", "Install"), systemImage: "plus.circle.fill") }
+                    .tabItem { Label("Instaluj IPA", systemImage: "square.and.arrow.down") }
                     .tag(LCTabIdentifier.install)
                 ArivaJITView()
-                    .tabItem { Label("JIT", systemImage: "bolt.fill") }
+                    .tabItem { Label("Aktywuj JIT", systemImage: "bolt.fill") }
                     .tag(LCTabIdentifier.jit)
                 ArivaMoreView()
-                    .tabItem { Label(arivaModel.tr("Ustawienia", "Settings"), systemImage: "gearshape") }
+                    .tabItem { Label("Ariva", systemImage: "person.crop.circle") }
                     .tag(LCTabIdentifier.arivaMore)
             }
         }
@@ -84,8 +84,6 @@ struct LCTabView: View {
             tabs
                 .modifier(ArivaOverlays())
                 .environmentObject(arivaModel)
-                .tint(arivaModel.accentColor)
-                .preferredColorScheme(arivaModel.preferredColorScheme)
                 .onAppear {
                     arivaModel.handoffToLiveContainer = { [weak sharedModel] url in
                         guard let sharedModel else { return }

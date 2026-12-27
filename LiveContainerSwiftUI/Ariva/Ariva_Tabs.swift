@@ -1,95 +1,77 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-// MARK: - Unified Library Header Panel
-
-/// Czysty, zintegrowany panel Liquid Glass nad listą aplikacji w bibliotece.
+/// Panel nad listą „Aplikacje LC”: ustawienia LiveContainer, podpis i wbudowany JIT.
 @available(iOS 16.0, *)
 struct ArivaLCPanel: View {
     @EnvironmentObject var model: ArivaModel
     @EnvironmentObject var sharedModel: SharedModel
     @AppStorage("arivaBuiltInJIT") private var builtInJIT = false
-    @State private var showTools = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if #available(iOS 17.4, *) {
-                Toggle(isOn: $builtInJIT) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(model.tr("Automatyczny JIT przy starcie", "Auto-JIT on launch"))
-                            .font(.subheadline.weight(.semibold))
-                        Text(model.tr(
-                            "Uruchamia aplikacje płynnie z wbudowanym debuggerem.",
-                            "Opens apps seamlessly with the built-in debugger."
-                        ))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    }
-                }
-                .tint(model.accentColor)
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                sharedModel.selectedTab = .settings
+            } label: {
+                Label("Ustawienia LC", systemImage: "gearshape")
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
+
+            // Diagnostyka: bez grupy aplikacji i certyfikatu LiveContainer nie uruchomi żadnej aplikacji.
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Grupa aplikacji: \(LCSharedUtils.appGroupID() == "Unknown" ? "BRAK" : "jest")")
+                Text("Zespół podpisu: \(LCSharedUtils.teamIdentifier() ?? "nieznany")")
+                Text("Certyfikat w LC: \(LCUtils.certificateData() == nil ? "BRAK" : "jest")")
+            }
+            .font(.caption.monospaced())
+            .foregroundStyle(.secondary)
 
             if sharedModel.multiLCStatus != 2 {
-                DisclosureGroup(isExpanded: $showTools) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("\(model.tr("Grupa aplikacji", "App Group")): \(LCSharedUtils.appGroupID() == "Unknown" ? model.tr("brak", "missing") : "OK")")
-                            Text("\(model.tr("Zespół", "Team")): \(LCSharedUtils.teamIdentifier() ?? model.tr("nieznany", "unknown"))")
-                            Text("\(model.tr("Certyfikat", "Certificate")): \(LCUtils.certificateData() == nil ? model.tr("brak", "missing") : "OK")")
-                        }
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 4)
-
-                        HStack(spacing: 8) {
-                            Button {
-                                model.importCertificateFromAriva()
-                            } label: {
-                                Label(model.tr("Importuj podpis", "Import cert"), systemImage: "signature")
-                                    .font(.caption.weight(.semibold))
-                            }
-                            .buttonStyle(ArivaGlassButtonStyle(fullWidth: true))
-                            .disabled(model.busy != nil)
-
-                            Button {
-                                model.reinstallSelf()
-                            } label: {
-                                Label(model.tr("Napraw podpis", "Repair cert"), systemImage: "wrench.and.screwdriver")
-                                    .font(.caption.weight(.semibold))
-                            }
-                            .buttonStyle(ArivaGlassButtonStyle(fullWidth: true))
-                            .disabled(model.busy != nil)
-                        }
-
-                        HStack(spacing: 12) {
-                            Button(model.tr("Tweaki", "Tweaks")) { sharedModel.selectedTab = .tweaks }
-                            Spacer()
-                            Button(model.tr("Źródła", "Sources")) { sharedModel.selectedTab = .sources }
-                            Spacer()
-                            Button(model.tr("Ustawienia silnika", "Engine settings")) { sharedModel.selectedTab = .settings }
-                        }
-                        .font(.caption.weight(.medium))
-                        .foregroundColor(model.accentColor)
-                        .padding(.top, 2)
-                    }
+                Button {
+                    model.importCertificateFromAriva()
                 } label: {
-                    Label(
-                        model.tr("Narzędzia podpisu i dodatki", "Signing tools & extras"),
-                        systemImage: "slider.horizontal.3"
-                    )
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
+                    Label("Importuj podpis z ArivaStore", systemImage: "signature")
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .tint(model.accentColor)
+                .disabled(model.busy != nil)
+                Button {
+                    model.reinstallSelf()
+                } label: {
+                    Label("Podpisz ArivaStore od nowa (naprawa)", systemImage: "wrench.and.screwdriver")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .disabled(model.busy != nil)
+                Text("Gdy test JIT-Less pisze o błędzie certyfikatu: najpierw zaimportuj podpis, potem podpisz ArivaStore od nowa. Aplikacja się zrestartuje.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text(LCSharedUtils.certificatePassword() == nil
+                     ? "Brak podpisu w LC. Od iOS 26 bez niego aplikacje się nie uruchomią."
+                     : "Podpis jest zaimportowany.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                HStack {
+                    Button("Tweaki") { sharedModel.selectedTab = .tweaks }
+                    Spacer()
+                    Button("Źródła LC") { sharedModel.selectedTab = .sources }
+                }
+            }
+
+            if #available(iOS 17.4, *) {
+                Toggle("JIT z ArivaStore przy uruchamianiu", isOn: $builtInJIT)
+                if builtInJIT {
+                    Text("Aplikacja otworzy się w oknie (wielozadaniowość), a wbudowany debugger podłączy się do niej. Potrzebny plik parowania i LocalDevVPN.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
-        .arivaGlassCard(cornerRadius: 22, padding: 14)
-        .padding(.horizontal, 16)
-        .padding(.top, 6)
+        .buttonStyle(.borderless)
+        .padding()
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 14))
+        .padding(.horizontal)
     }
 }
-
-// MARK: - Install IPA Tab
 
 @available(iOS 16.0, *)
 struct ArivaInstallView: View {
@@ -99,80 +81,34 @@ struct ArivaInstallView: View {
 
     var body: some View {
         NavigationStack {
-            ZStack {
-                ArivaGlassCanvas()
-                ScrollView {
-                    VStack(spacing: 16) {
-                        VStack(alignment: .leading, spacing: 12) {
-                            HStack(spacing: 12) {
-                                Image(systemName: "doc.badge.plus")
-                                    .font(.title2)
-                                    .foregroundColor(model.accentColor)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(model.tr("Instaluj z pliku .ipa", "Install from .ipa file"))
-                                        .font(.headline)
-                                    Text(model.tr(
-                                        "Po wybraniu zdecydujesz: wewnątrz Ariva albo na ekranie głównym iPhone'a.",
-                                        "After picking a file you'll choose inside Ariva or on your iPhone home screen."
-                                    ))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                }
-                            }
-                            Button {
-                                importing = true
-                            } label: {
-                                Label(model.tr("Wybierz plik .ipa", "Choose .ipa file"), systemImage: "folder")
-                            }
-                            .buttonStyle(ArivaAccentButtonStyle(color: model.accentColor, fullWidth: true))
-                        }
-                        .arivaGlassCard(cornerRadius: 26, padding: 18)
-
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text(model.tr("Pobierz z adresu URL", "Download from URL"))
-                                .font(.headline)
-                            TextField("https://…/app.ipa", text: $address)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .keyboardType(.URL)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 12)
-                                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                        .strokeBorder(Color.white.opacity(0.18), lineWidth: 1)
-                                )
-                            Button {
-                                model.installURL(address)
-                            } label: {
-                                Label(model.tr("Pobierz i zainstaluj", "Download & Install"), systemImage: "arrow.down.circle.fill")
-                            }
-                            .buttonStyle(ArivaGlassButtonStyle(fullWidth: true))
-                            .disabled(address.trimmingCharacters(in: .whitespaces).isEmpty)
-                        }
-                        .arivaGlassCard(cornerRadius: 26, padding: 18)
+            Form {
+                Section {
+                    Button { importing = true } label: {
+                        Label("Wybierz plik .ipa", systemImage: "doc.badge.plus")
                     }
-                    .padding(16)
+                } header: {
+                    Text("Z pliku")
+                } footer: {
+                    Text("Po wybraniu zdecydujesz: Aplikacje LC albo ekran główny iPhone'a.")
                 }
-                .disabled(model.busy != nil)
-            }
-            .navigationTitle(model.tr("Instaluj", "Install"))
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    ArivaThemeToggleButton()
+                Section("Z adresu") {
+                    TextField("https://…/aplikacja.ipa", text: $address)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                    Button("Pobierz i zainstaluj") { model.installURL(address) }
+                        .disabled(address.isEmpty)
                 }
             }
-            .fileImporter(
-                isPresented: $importing,
-                allowedContentTypes: [UTType(filenameExtension: "ipa") ?? .data]
-            ) { result in
+            .disabled(model.busy != nil)
+            .navigationTitle("Instaluj IPA")
+            .fileImporter(isPresented: $importing,
+                          allowedContentTypes: [UTType(filenameExtension: "ipa") ?? .data]) { result in
                 if case .success(let url) = result { model.installFile(url) }
             }
         }
     }
 }
-
-// MARK: - JIT Activator Studio
 
 @available(iOS 16.0, *)
 struct ArivaJITView: View {
@@ -188,141 +124,94 @@ struct ArivaJITView: View {
 
     var body: some View {
         NavigationStack {
-            ZStack {
-                ArivaGlassCanvas()
-                Form {
-                    Section {
-                        LabeledContent(
-                            model.tr("Plik parowania", "Pairing file"),
-                            value: model.hasPairing ? model.tr("Wczytany", "Loaded") : model.tr("Brak", "Missing")
-                        )
-                        Button(model.tr("Importuj plik parowania", "Import pairing file")) {
-                            importingScript = false
-                            importing = true
-                        }
-                        Button(model.tr("Przygotuj urządzenie", "Prepare device")) {
-                            sessions.start(model.tr("Przygotowanie urządzenia", "Preparing device"), target: [:])
-                        }
-                        .disabled(!model.hasPairing || sessions.active > 0)
-                    } header: {
-                        Text(model.tr("Debugger JIT", "JIT Debugger"))
-                    } footer: {
-                        Text(model.tr(
-                            "iOS 17.4+, włączony LocalDevVPN i plik RPPairing. Za pierwszym razem pobierany jest Developer Disk Image.",
-                            "iOS 17.4+, LocalDevVPN enabled, and an RPPairing file. Developer Disk Image is mounted automatically."
-                        ))
+            Form {
+                Section {
+                    LabeledContent("Plik parowania", value: model.hasPairing ? "Wczytany" : "Brak")
+                    Button("Importuj plik parowania") {
+                        importingScript = false
+                        importing = true
                     }
-
-                    Section {
-                        Picker(model.tr("Skrypt", "Script"), selection: $script) {
-                            ForEach(ArivaJITScript.bundled + imported, id: \.self) { Text($0).tag($0) }
-                        }
-                        Button(model.tr("Importuj skrypt .js", "Import .js script")) {
-                            importingScript = true
-                            importing = true
-                        }
-                    } header: {
-                        Text(model.tr("Skrypt .js", ".js Script"))
+                    Button("Przygotuj urządzenie") {
+                        sessions.start("Przygotowanie urządzenia", target: [:])
                     }
+                    .disabled(!model.hasPairing || sessions.active > 0)
+                } header: {
+                    Text("Wbudowany debugger")
+                } footer: {
+                    Text("iOS 17.4+, włączony LocalDevVPN i plik RPPairing. Za pierwszym razem (i po restarcie telefonu) pobierany i montowany jest Developer Disk Image, więc przygotuj urządzenie przed uruchomieniem aplikacji.")
+                }
 
-                    Section {
-                        let apps = sharedModel.apps.filter { !$0.uiIsHidden && !$0.uiIsLocked }
-                        if apps.isEmpty {
-                            Text(model.tr(
-                                "Brak aplikacji. Zainstaluj je w Sklepie lub zakładce Instaluj.",
-                                "No apps yet. Install one from Store or the Install tab."
-                            ))
-                            .foregroundStyle(.secondary)
-                        }
-                        ForEach(apps, id: \.self) { app in
-                            Button {
-                                launch(app)
-                            } label: {
-                                HStack {
-                                    Text(app.appInfo.displayName() ?? "?")
-                                        .foregroundColor(.primary)
-                                    Spacer()
-                                    Text(model.tr("Uruchom", "Run"))
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundColor(model.accentColor)
-                                }
+                Section {
+                    Picker("Skrypt", selection: $script) {
+                        ForEach(ArivaJITScript.bundled + imported, id: \.self) { Text($0).tag($0) }
+                    }
+                    Button("Importuj skrypt .js") {
+                        importingScript = true
+                        importing = true
+                    }
+                } header: {
+                    Text("Skrypt JIT")
+                } footer: {
+                    Text("Skrypt działa na urządzeniach z TXM. Na pozostałych wystarcza samo podłączenie debuggera.")
+                }
+
+                Section {
+                    let apps = sharedModel.apps.filter { !$0.uiIsHidden && !$0.uiIsLocked }
+                    if apps.isEmpty {
+                        Text("Brak aplikacji. Zainstaluj je w „Instaluj IPA”.").foregroundStyle(.secondary)
+                    }
+                    ForEach(apps, id: \.self) { app in
+                        Button("\(app.appInfo.displayName() ?? "?") — uruchom z JIT") { launch(app) }
+                    }
+                } header: {
+                    Text("Aplikacje LC")
+                }
+
+                Section {
+                    Button {
+                        model.loadDeviceApps()
+                    } label: {
+                        Label("Wykryj aplikacje z iPhone'a", systemImage: "arrow.clockwise")
+                    }
+                    .disabled(model.busy != nil)
+                    ForEach(model.deviceApps.filter { $0.debuggable && $0.bundle_id != Bundle.main.bundleIdentifier }) { app in
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Text(app.name)
+                                Text(app.bundle_id)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
                             }
-                        }
-                    } header: {
-                        Text(model.tr("W Ariva", "In Ariva"))
-                    }
-
-                    Section {
-                        Button {
-                            model.loadDeviceApps()
-                        } label: {
-                            Label(
-                                model.tr("Wykryj aplikacje z iPhone'a", "Detect iPhone apps"),
-                                systemImage: "arrow.clockwise"
-                            )
-                        }
-                        .disabled(model.busy != nil)
-
-                        ForEach(model.deviceApps.filter { $0.debuggable && $0.bundle_id != Bundle.main.bundleIdentifier }) { app in
-                            HStack {
-                                VStack(alignment: .leading) {
-                                    Text(app.name)
-                                    Text(app.bundle_id)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Button(model.tr("Aktywuj", "Enable")) {
-                                    launch(bundleID: app.bundle_id, name: app.name)
-                                }
+                            Spacer()
+                            Button("Aktywuj JIT") { launch(bundleID: app.bundle_id, name: app.name) }
                                 .buttonStyle(.borderedProminent)
-                                .tint(model.accentColor)
                                 .disabled(sessions.active > 0)
-                            }
                         }
-
-                        TextField(
-                            model.tr("albo bundle ID, np. com.firma.gra", "or bundle ID, e.g. com.example.app"),
-                            text: $bundleID
-                        )
+                    }
+                    TextField("albo bundle ID, np. com.firma.gra", text: $bundleID)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-
-                        Button(model.tr("Uruchom z JIT", "Launch with JIT")) {
-                            let value = bundleID.trimmingCharacters(in: .whitespaces)
-                            launch(bundleID: value, name: value)
-                        }
-                        .disabled(bundleID.isEmpty)
-                    } header: {
-                        Text(model.tr("Na iPhonie", "On iPhone"))
-                    } footer: {
-                        Text(model.tr(
-                            "JIT otrzymują tylko aplikacje podpisane certyfikatem deweloperskim (get-task-allow).",
-                            "Only apps signed with get-task-allow entitlement can receive JIT."
-                        ))
+                    Button("Uruchom z JIT") {
+                        let value = bundleID.trimmingCharacters(in: .whitespaces)
+                        launch(bundleID: value, name: value)
                     }
-                    .disabled(!model.hasPairing)
+                    .disabled(bundleID.isEmpty)
+                } header: {
+                    Text("Na iPhonie")
+                } footer: {
+                    Text("JIT dostają tylko aplikacje podpisane certyfikatem deweloperskim (get-task-allow); pozostałe są oznaczone na pomarańczowo.")
+                }
+                .disabled(!model.hasPairing)
 
-                    if !sessions.log.isEmpty {
-                        Section(
-                            sessions.active > 0
-                                ? model.tr("Dziennik (trwa sesja)", "Log (active)")
-                                : model.tr("Dziennik", "Log")
-                        ) {
-                            Text(sessions.log.suffix(60).joined(separator: "\n"))
-                                .font(.caption.monospaced())
-                                .textSelection(.enabled)
-                        }
+                if !sessions.log.isEmpty {
+                    Section(sessions.active > 0 ? "Dziennik (trwa sesja)" : "Dziennik") {
+                        Text(sessions.log.suffix(60).joined(separator: "\n"))
+                            .font(.caption.monospaced())
+                            .textSelection(.enabled)
                     }
                 }
-                .scrollContentBackground(.hidden)
             }
-            .navigationTitle("JIT")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    ArivaThemeToggleButton()
-                }
-            }
+            .navigationTitle("Aktywuj JIT")
             .onAppear { imported = ArivaJITScript.imported }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.data, .javaScript]) { result in
                 guard case .success(let url) = result else { return }
@@ -363,10 +252,7 @@ struct ArivaJITView: View {
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let name = url.lastPathComponent
         guard name.lowercased().hasSuffix(".js"), !ArivaJITScript.bundled.contains(name) else {
-            launchError = model.tr(
-                "Wybierz plik .js o nazwie innej niż universal.js i legacy.js.",
-                "Pick a .js file named differently from universal.js and legacy.js."
-            )
+            launchError = "Wybierz plik .js o nazwie innej niż universal.js i legacy.js."
             return
         }
         do {
@@ -380,32 +266,28 @@ struct ArivaJITView: View {
     }
 }
 
-// MARK: - More / Settings Container with Sliding Liquid Glass Lens
-
+/// Zakładka „Ariva”: aplikacje na iPhonie i ustawienia konta.
 @available(iOS 16.0, *)
 struct ArivaMoreView: View {
-    @EnvironmentObject var model: ArivaModel
-    @State private var section = 1
+    @State private var section = 0
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            Group {
-                if section == 0 {
-                    ArivaInstalledView()
-                } else {
-                    ArivaSettingsView()
-                }
+        Group {
+            if section == 0 {
+                ArivaInstalledView()
+            } else {
+                ArivaSettingsView()
             }
-
-            ArivaSegmentedLens(
-                options: [
-                    (value: 0, title: model.tr("Na iPhonie", "On iPhone"), icon: "iphone"),
-                    (value: 1, title: model.tr("Ustawienia", "Settings"), icon: "gearshape.fill")
-                ],
-                selection: $section
-            )
-            .padding(.horizontal, 16)
-            .padding(.bottom, 10)
+        }
+        .safeAreaInset(edge: .bottom) {
+            Picker("Sekcja", selection: $section) {
+                Text("Na iPhonie").tag(0)
+                Text("Ustawienia").tag(1)
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal)
+            .padding(.vertical, 6)
+            .background(.bar)
         }
     }
 }
