@@ -32819,6 +32819,12 @@
             "state": "translated",
             "value": "Sposób uruchomienia JIT"
           }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "JIT launch mode"
+          }
         }
       }
     },
@@ -32829,6 +32835,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Wybierz, czy aplikacja ma zostać uruchomiona standardowo, czy w trybie wielozadaniowości."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose whether to launch the app normally or in multitasking mode."
           }
         }
       }
