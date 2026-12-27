@@ -249,7 +249,7 @@ class LCAppModel: ObservableObject, Hashable {
         var multitask = classicMode == 0 ? (multitask ?? shouldLaunchInMultitaskMode) : false
 
         // Wbudowany debugger ArivaStore: cel musi być osobnym procesem, więc zawsze okno LiveProcess.
-        let arivaJIT = forceJIT != false && (arivaScript != nil || (ArivaJITEngine.launchWithBuiltIn && appInfo.isJITNeeded))
+        let arivaJIT = forceJIT != false && (arivaScript != nil || (ArivaJITEngine.launchWithBuiltIn && (appInfo.isJITNeeded || forceJIT == true)))
         if arivaJIT {
             try ArivaJITEngine.checkReady()
             guard classicMode == 0 else {
