@@ -32844,6 +32844,142 @@
           }
         }
       }
+    },
+    "lc.settings.arivaBuiltInJIT" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Używaj wbudowanego silnika JIT Ariva"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use Ariva's built-in JIT engine"
+          }
+        }
+      }
+    },
+    "lc.settings.arivaBuiltInJITDesc" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatycznie aktywuje JIT podczas uruchamiania aplikacji. Wymaga iOS 17.4 lub nowszego i skonfigurowanego pliku parowania."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatically enables JIT when launching apps. Requires iOS 17.4 or later and a configured pairing file."
+          }
+        }
+      }
+    },
+    "lc.appList.autoJITPromptTitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktywować JIT dla tej aplikacji?"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enable JIT for this app?"
+          }
+        }
+      }
+    },
+    "lc.appList.autoJITPromptMessage" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Czy LiveContainer ma automatycznie aktywować JIT przy każdym uruchomieniu tej aplikacji?"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Should LiveContainer automatically enable JIT whenever this app is launched?"
+          }
+        }
+      }
+    },
+    "lc.appList.autoJITEnable" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tak, aktywuj JIT"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yes, enable JIT"
+          }
+        }
+      }
+    },
+    "lc.appList.autoJITSkip" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie teraz"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not now"
+          }
+        }
+      }
+    },
+    "lc.settings.arivaJITAutoLaunch" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatyczny JIT przy uruchamianiu"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatic JIT on launch"
+          }
+        }
+      }
+    },
+    "lc.settings.arivaJITAutoLaunchDesc" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gdy ta opcja jest włączona, zwykły przycisk „Uruchom” aktywuje JIT bez dodatkowego pytania o tryb."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When enabled, the regular Launch button enables JIT without asking for a launch mode."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"
