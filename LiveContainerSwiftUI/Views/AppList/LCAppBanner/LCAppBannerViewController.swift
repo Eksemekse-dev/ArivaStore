@@ -115,6 +115,7 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
     }
 
     @objc private func multitaskButtonTapped() {
+        guard !configuration.model.uiClassicMode else { return }
         Task { [weak self] in
             await self?.runApp(multitask: true)
         }
