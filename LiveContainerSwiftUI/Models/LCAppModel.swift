@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 protocol LCAppModelDelegate {
@@ -365,7 +366,41 @@ class LCAppModel: ObservableObject, Hashable {
         jitNeeded = false
 #endif
         if jitNeeded {
-            if multitask, #available(iOS 17.4, *) {
+            if arivaJIT {
+                // The built-in debugger attaches directly to the LiveContainer
+                // process for standard launches, so no external JIT confirmation
+                // alert is needed.
+                let assigned = self.jitLaunchScriptJs.flatMap { $0.isEmpty ? nil : ArivaJITScript.base64($0) }
+                let script = arivaScript ?? assigned ?? ArivaJITScript.selected
+                let name = self.appInfo.displayName() ?? "aplikacja"
+
+                if multitask {
+                    guard #available(iOS 17.4, *) else {
+                        throw "Wbudowany JIT w trybie wielozadaniowym wymaga iOS 17.4 lub nowszego."
+                    }
+                    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                        LCUtils.launchMultitaskGuestApp(appInfo.displayName()) { pidNumber, error in
+                            if let error {
+                                continuation.resume(throwing: error)
+                                return
+                            }
+                            guard let pidNumber = pidNumber else {
+                                continuation.resume(throwing: "Nie udało się uzyskać PID aplikacji LiveProcess.")
+                                return
+                            }
+                            Task { @MainActor in
+                                ArivaJITSessions.shared.start("JIT: \(name)", target: ["pid": pidNumber.intValue], script: script)
+                                continuation.resume()
+                            }
+                        }
+                    }
+                } else {
+                    await MainActor.run {
+                        ArivaJITSessions.shared.start("JIT: \(name)", target: ["pid": Int(getpid())], script: script)
+                    }
+                    LCSharedUtils.launchToGuestApp(withClassicMode: classicMode)
+                }
+            } else if multitask, #available(iOS 17.4, *) {
                 try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                     LCUtils.launchMultitaskGuestApp(appInfo.displayName()) { pidNumber, error in
                         if let error {
@@ -374,17 +409,6 @@ class LCAppModel: ObservableObject, Hashable {
                         }
                         guard let pidNumber = pidNumber else {
                             continuation.resume(throwing: "Failed to obtain PID from LiveProcess")
-                            return
-                        }
-                        if arivaJIT {
-                            // Skrypt wybrany w zakładce JIT, potem przypisany do aplikacji, potem domyślny.
-                            let assigned = self.jitLaunchScriptJs.flatMap { $0.isEmpty ? nil : ArivaJITScript.base64($0) }
-                            let script = arivaScript ?? assigned ?? ArivaJITScript.selected
-                            let name = self.appInfo.displayName() ?? "aplikacja"
-                            Task { @MainActor in
-                                ArivaJITSessions.shared.start("JIT: \(name)", target: ["pid": pidNumber.intValue], script: script)
-                                continuation.resume()
-                            }
                             return
                         }
                         Task {
@@ -398,7 +422,6 @@ class LCAppModel: ObservableObject, Hashable {
                     }
                 }
             } else {
-                // Non-multitask JIT flow remains unchanged
                 if let scriptData = jitLaunchScriptJs, !scriptData.isEmpty {
                     await delegate?.jitLaunch(withScript: scriptData, appName: self.appInfo.displayName(), classicMode: classicMode)
                 } else {
@@ -415,7 +438,7 @@ class LCAppModel: ObservableObject, Hashable {
             }
             LCSharedUtils.launchToGuestApp(withClassicMode: classicMode)
         }
-        
+
         // Record the launch time
         appInfo.lastLaunched = Date()
 
