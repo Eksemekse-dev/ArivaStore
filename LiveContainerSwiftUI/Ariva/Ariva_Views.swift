@@ -756,7 +756,7 @@ struct ArivaSettingsView: View {
     @State private var password = ""
     @State private var importing = false
     @AppStorage(ArivaBackground.enabledKey) private var backgroundRefresh = true
-    @AppStorage("arivaBuiltInJIT") private var builtInJIT = false
+    @AppStorage("arivaBuiltInJIT") private var builtInJIT = true
     @AppStorage("arivaJITScript") private var script = "universal.js"
 
     var body: some View {
