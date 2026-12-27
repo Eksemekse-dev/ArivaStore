@@ -135,12 +135,12 @@ fn respond(result: Result<Value, String>) -> *mut c_char {
 
 unsafe fn parse<T: for<'a> Deserialize<'a>>(input: *const c_char) -> Result<T, String> {
     if input.is_null() {
-        return Err("puste żądanie".into());
+        return Err("Empty request".into());
     }
     let text = unsafe { CStr::from_ptr(input) }
         .to_str()
         .map_err(|e| e.to_string())?;
-    serde_json::from_str(text).map_err(|e| format!("błędne żądanie: {e}"))
+    serde_json::from_str(text).map_err(|e| format!("Invalid request: {e}"))
 }
 
 fn ask<T: for<'a> Deserialize<'a>>(
@@ -233,11 +233,11 @@ async fn login(req: LoginRequest, callback: AskFn, ctx: Ctx) -> Result<Value, St
             }))
         })
         .await
-        .map_err(|e| format!("Logowanie nieudane: {e}\n[isideload=1.0.2-ariva, anisette={ani_desc}, client={client_desc}]"))?;
+        .map_err(|e| format!("Sign-in failed: {e}\n[isideload=1.0.2-ariva, anisette={ani_desc}, client={client_desc}]"))?;
 
     let developer = DeveloperSession::from_account(&mut account)
         .await
-        .map_err(|e| format!("Brak sesji deweloperskiej: {e}"))?;
+        .map_err(|e| format!("Missing developer session: {e}"))?;
 
     let certs: MaxCertsBehavior<MaxCertsCallbackBox> =
         MaxCertsBehavior::Prompt(Box::new(|certs| {
@@ -255,7 +255,7 @@ async fn login(req: LoginRequest, callback: AskFn, ctx: Ctx) -> Result<Value, St
     let team = store
         .get_team()
         .await
-        .map_err(|e| format!("Nie można pobrać zespołu: {e}"))?;
+        .map_err(|e| format!("Failed to fetch team: {e}"))?;
     let result = json!({ "team_id": team.team_id, "team_name": team.name });
     *session().lock().await = Some(store);
     *session_meta().lock().await = Some(SessionMeta {
@@ -341,13 +341,13 @@ where
             Some(udid),
         )
         .await
-        .map_err(|e| format!("Podpisywanie nieudane: {e}"))?;
+        .map_err(|e| format!("Signing failed: {e}"))?;
     Ok((app, req.increased_memory_limit))
 }
 
 async fn install(req: InstallRequest, progress: ProgressFn, ctx: Ctx) -> Result<Value, String> {
     let mut guard = session().lock().await;
-    let store = guard.as_mut().ok_or("Najpierw zaloguj się na Apple ID")?;
+    let store = guard.as_mut().ok_or("Sign in with your Apple ID first")?;
 
     let d = &req.device;
     let mut device =
@@ -360,7 +360,7 @@ async fn install(req: InstallRequest, progress: ProgressFn, ctx: Ctx) -> Result<
         .get_dev_session()
         .ensure_device_registered(&team, &info.name, &info.udid, None)
         .await
-        .map_err(|e| format!("Rejestracja urządzenia nieudana: {e}"))?;
+        .map_err(|e| format!("Device registration failed: {e}"))?;
 
     let report = move |p: f32| async move { progress(ctx.ptr(), 0.05 + f64::from(p) * 0.55) };
     let work = std::env::temp_dir().join("ariva-work");
@@ -439,7 +439,7 @@ pub unsafe extern "C" fn ariva_check_device(request: *const c_char) -> *mut c_ch
 /// Aplikacja nie jest instalowana ponownie, więc zostają jej dane.
 async fn refresh(req: InstallRequest, progress: ProgressFn, ctx: Ctx) -> Result<Value, String> {
     let mut guard = session().lock().await;
-    let store = guard.as_mut().ok_or("Najpierw zaloguj się na Apple ID")?;
+    let store = guard.as_mut().ok_or("Sign in with your Apple ID first")?;
 
     let d = &req.device;
     let mut device =
@@ -474,7 +474,7 @@ async fn refresh(req: InstallRequest, progress: ProgressFn, ctx: Ctx) -> Result<
     let same_cert = req.expected_cert.as_deref() == Some(cert.as_str()) && !cert.is_empty();
     let result = if same_cert {
         if profiles.is_empty() {
-            Err("Po podpisaniu nie znaleziono profilu aplikacji".to_string())
+            Err("No provisioning profile found after signing".to_string())
         } else {
             device.install_profiles(profiles).await
         }
@@ -577,19 +577,19 @@ pub unsafe extern "C" fn ariva_install(
 
 fn unpack_ipa(req: UnpackRequest) -> Result<Value, String> {
     let _ = std::fs::remove_dir_all(&req.dest_dir);
-    std::fs::create_dir_all(&req.dest_dir).map_err(|e| format!("Nie można utworzyć katalogu: {e}"))?;
+    std::fs::create_dir_all(&req.dest_dir).map_err(|e| format!("Cannot create directory: {e}"))?;
     let file = std::fs::File::open(&req.ipa_path)
-        .map_err(|e| format!("Nie można otworzyć pliku IPA: {e}"))?;
+        .map_err(|e| format!("Cannot open IPA file: {e}"))?;
     zip::ZipArchive::new(file)
         .and_then(|mut archive| archive.extract(&req.dest_dir))
-        .map_err(|e| format!("Nie można rozpakować IPA: {e}"))?;
+        .map_err(|e| format!("Cannot extract IPA: {e}"))?;
 
     let app = std::fs::read_dir(req.dest_dir.join("Payload"))
-        .map_err(|_| "W pliku IPA brakuje folderu Payload")?
+        .map_err(|_| "IPA is missing the Payload folder")?
         .filter_map(Result::ok)
         .map(|entry| entry.path())
         .find(|path| path.is_dir() && path.extension().is_some_and(|e| e == "app"))
-        .ok_or("W pliku IPA nie znaleziono pakietu .app")?;
+        .ok_or("No .app bundle found in IPA")?;
 
     let mut info = plist::Value::from_file(app.join("Info.plist"))
         .ok()
@@ -622,7 +622,7 @@ async fn current_identity(store: &mut Store, team: &isideload::dev::teams::Devel
         .lock()
         .await
         .clone()
-        .ok_or("Brak danych sesji logowania. Zaloguj się ponownie w Ustawieniach.")?;
+        .ok_or("Missing sign-in session. Please sign in again in Settings.")?;
     let storage = FsStorage::new(meta.data_dir);
     let max_certs: MaxCertsBehavior<MaxCertsCallbackBox> =
         MaxCertsBehavior::Prompt(Box::new(|certs| {
@@ -639,13 +639,13 @@ async fn current_identity(store: &mut Store, team: &isideload::dev::teams::Devel
         &max_certs,
     )
     .await
-    .map_err(|e| format!("Nie można pobrać certyfikatu podpisującego: {e}"))
+    .map_err(|e| format!("Cannot fetch signing certificate: {e}"))
 }
 
 /// Certyfikat ArivaStore (z kluczem) jako .p12 dla silnika LiveContainer.
 async fn export_certificate() -> Result<Value, String> {
     let mut guard = session().lock().await;
-    let store = guard.as_mut().ok_or("Zaloguj się na Apple ID w Ustawieniach.")?;
+    let store = guard.as_mut().ok_or("Sign in with your Apple ID in Settings.")?;
     let team = store.get_team().await.map_err(|e| e.to_string())?;
     let identity = current_identity(store, &team).await?;
 
@@ -653,7 +653,7 @@ async fn export_certificate() -> Result<Value, String> {
     let p12 = identity
         .as_p12(password)
         .await
-        .map_err(|e| format!("Błąd eksportu certyfikatu .p12: {e}"))?;
+        .map_err(|e| format!("Failed to export .p12 certificate: {e}"))?;
     let p12_hex: String = p12.iter().map(|b| format!("{b:02x}")).collect();
 
     Ok(json!({

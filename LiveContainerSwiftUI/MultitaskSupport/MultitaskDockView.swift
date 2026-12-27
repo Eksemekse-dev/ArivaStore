@@ -603,8 +603,17 @@ class AppInfoProvider {
 
         for window in windowScene.windows {
             if let targetView = findMultitaskView(in: window, withUUID: uuid) {
-                if let hideChrome, let decoratedVC = targetView._viewDelegate() as? DecoratedAppSceneViewController {
-                    decoratedVC.applyHideMultitaskChrome(hideChrome)
+                if let decoratedVC = targetView._viewDelegate() as? DecoratedAppSceneViewController {
+                    if !decoratedVC.appSceneVC.isAppRunning {
+                        decoratedVC.closeWindow()
+                        targetView.removeFromSuperview()
+                        removeRunningApp(uuid)
+                        MultitaskManager.unregisterMultitaskContainer(container: uuid)
+                        continue
+                    }
+                    if let hideChrome {
+                        decoratedVC.applyHideMultitaskChrome(hideChrome)
+                    }
                 }
                 passURLSchemeToView(targetView)
                 animateViewAppearance(targetView, from: center, in: window)

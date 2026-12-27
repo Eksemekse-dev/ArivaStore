@@ -270,7 +270,10 @@
     _isAppTerminationRequested = true;
     if([_appSceneVC isAppRunning]) {
         [_appSceneVC terminate];
+    } else if (![_appSceneVC isAppTerminationCleanUpCalled]) {
+        [_appSceneVC appTerminationCleanUp];
     } else {
+        [MultitaskManager unregisterMultitaskContainerWithContainer:self.dataUUID];
         [self appSceneVCAppDidExit:self.appSceneVC];
     }
 }

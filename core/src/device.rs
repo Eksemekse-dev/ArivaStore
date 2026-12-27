@@ -35,7 +35,7 @@ async fn timed<T, E: std::fmt::Display>(
     match tokio::time::timeout(TIMEOUT, fut).await {
         Ok(Ok(v)) => Ok(v),
         Ok(Err(e)) => Err(format!("{what}: {e}")),
-        Err(_) => Err(format!("{what}: przekroczono czas oczekiwania")),
+        Err(_) => Err(format!("{what}: timed out")),
     }
 }
 
@@ -47,7 +47,7 @@ impl Device {
         fallback_ips: &[String],
     ) -> Result<Self, String> {
         let bytes = std::fs::read(pairing_path)
-            .map_err(|e| format!("Nie można odczytać pliku parowania: {e}"))?;
+            .map_err(|e| format!("Cannot read pairing file: {e}"))?;
         // LocalDevVPN pokazuje adresy z maską ("10.7.0.1/32").
         let ip: IpAddr = ip
             .split('/')
@@ -55,13 +55,13 @@ impl Device {
             .unwrap_or_default()
             .trim()
             .parse()
-            .map_err(|_| format!("Błędny adres IP urządzenia: {ip}"))?;
+            .map_err(|_| format!("Invalid device IP address: {ip}"))?;
 
         match RpPairingFile::from_bytes(&bytes) {
             Ok(pairing) => Self::connect_remote(pairing, ip, rp_port, fallback_ips).await,
             Err(_) => {
                 let pairing_file = PairingFile::from_bytes(&bytes).map_err(|e| {
-                    format!("To nie jest plik RPPairing ani klasyczny plik parowania: {e}")
+                    format!("Not a valid RPPairing or classic pairing file: {e}")
                 })?;
                 Ok(Device::Lockdown(TcpProvider {
                     addr: ip,
@@ -87,25 +87,25 @@ impl Device {
         let mut last_error = String::new();
         for tunnel_ip in candidates {
             let stream = timed(
-                "Połączenie z urządzeniem (czy LocalDevVPN jest włączony?)",
+                "Connecting to device (is LocalDevVPN enabled?)",
                 tokio::net::TcpStream::connect((ip, port)),
             )
             .await?;
             let mut client = RemotePairingClient::new(RpPairingSocket::new(stream), LABEL);
             // Tylko weryfikacja istniejącego parowania, bez parowania od nowa.
-            timed("Powitanie RPPairing", client.attempt_pair_verify()).await?;
+            timed("RPPairing handshake", client.attempt_pair_verify()).await?;
             timed(
-                "iOS odrzucił plik parowania",
+                "iOS rejected the pairing file",
                 client.validate_pairing(&mut pairing),
             )
             .await?;
-            let tunnel_port = timed("Otwarcie tunelu", client.create_tcp_listener()).await?;
+            let tunnel_port = timed("Opening tunnel", client.create_tcp_listener()).await?;
             match Self::open_tunnel(tunnel_ip, tunnel_port, client.encryption_key()).await {
                 Ok(device) => return Ok(device),
                 Err(e) => last_error = format!("{tunnel_ip}: {e}"),
             }
         }
-        Err(format!("Nie udało się zestawić tunelu. {last_error}"))
+        Err(format!("Failed to establish tunnel. {last_error}"))
     }
 
     async fn open_tunnel(ip: IpAddr, port: u16, key: &[u8]) -> Result<Self, String> {
@@ -115,12 +115,12 @@ impl Device {
             .info
             .client_address
             .parse()
-            .map_err(|e| format!("adres tunelu: {e}"))?;
+            .map_err(|e| format!("tunnel address: {e}"))?;
         let server_ip: IpAddr = tunnel
             .info
             .server_address
             .parse()
-            .map_err(|e| format!("adres tunelu: {e}"))?;
+            .map_err(|e| format!("tunnel address: {e}"))?;
         let mtu = tunnel.info.mtu as usize;
         let rsd_port = tunnel.info.server_rsd_port;
         let mut adapter = Adapter::new(Box::new(tunnel.into_inner()), client_ip, server_ip);
@@ -148,7 +148,7 @@ impl Device {
                     values.push(
                         value
                             .as_string()
-                            .ok_or_else(|| format!("{key} nie jest tekstem"))?
+                            .ok_or_else(|| format!("{key} is not a string"))?
                             .to_string(),
                     );
                 }
@@ -172,7 +172,7 @@ impl Device {
                 install::install_app_rsd(adapter, handshake, app, progress).await
             }
         }
-        .map_err(|e| format!("Instalacja nieudana: {e}"))
+        .map_err(|e| format!("Installation failed: {e}"))
     }
 
     /// Aplikacje zainstalowane przez użytkownika: (bundle id, plist z opisem).
@@ -180,19 +180,19 @@ impl Device {
         let apps = match self {
             Device::Lockdown(provider) => {
                 let mut client = timed(
-                    "Usługa instalacji",
+                    "Installation service",
                     InstallationProxyClient::connect(provider),
                 )
                 .await?;
-                timed("Lista aplikacji", client.get_apps(Some("User"), None)).await?
+                timed("App list", client.get_apps(Some("User"), None)).await?
             }
             Device::Remote(adapter, handshake) => {
                 let mut client = timed(
-                    "Usługa instalacji przez RSD",
+                    "Installation service (RSD)",
                     InstallationProxyClient::connect_rsd(adapter, handshake),
                 )
                 .await?;
-                timed("Lista aplikacji", client.get_apps(Some("User"), None)).await?
+                timed("App list", client.get_apps(Some("User"), None)).await?
             }
         };
         Ok(apps.into_iter().collect())
@@ -203,7 +203,7 @@ impl Device {
         match self {
             Device::Lockdown(provider) => {
                 let mut client = timed(
-                    "Usługa instalacji",
+                    "Installation service",
                     InstallationProxyClient::connect(provider),
                 )
                 .await?;
@@ -211,14 +211,14 @@ impl Device {
             }
             Device::Remote(adapter, handshake) => {
                 let mut client = timed(
-                    "Usługa instalacji przez RSD",
+                    "Installation service (RSD)",
                     InstallationProxyClient::connect_rsd(adapter, handshake),
                 )
                 .await?;
                 client.uninstall(bundle_id, None).await
             }
         }
-        .map_err(|e| format!("Odinstalowanie starej wersji nieudane: {e}"))
+        .map_err(|e| format!("Failed to uninstall previous version: {e}"))
     }
 
     /// Instaluje same profile (bez ponownej instalacji aplikacji): to jest odświeżenie.
@@ -226,19 +226,19 @@ impl Device {
         match self {
             Device::Lockdown(provider) => {
                 let mut client =
-                    timed("Usługa profili", MisagentClient::connect(provider)).await?;
+                    timed("Provisioning service", MisagentClient::connect(provider)).await?;
                 for profile in profiles {
-                    timed("Instalacja profilu", client.install(profile)).await?;
+                    timed("Installing provisioning profile", client.install(profile)).await?;
                 }
             }
             Device::Remote(adapter, handshake) => {
                 let mut client = timed(
-                    "Usługa profili przez RSD",
+                    "Provisioning service (RSD)",
                     MisagentClient::connect_rsd(adapter, handshake),
                 )
                 .await?;
                 for profile in profiles {
-                    timed("Instalacja profilu", client.install(profile)).await?;
+                    timed("Installing provisioning profile", client.install(profile)).await?;
                 }
             }
         }

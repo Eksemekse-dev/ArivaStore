@@ -26,7 +26,7 @@
 @property(nonatomic) UIWindowScene *hostScene;
 @property(nonatomic) NSString *sceneID;
 @property(nonatomic) NSExtension* extension;
-@property(nonatomic) bool isAppTerminationCleanUpCalled;
+@property(nonatomic, readwrite) bool isAppTerminationCleanUpCalled;
 @end
 
 @implementation AppSceneViewController
@@ -100,22 +100,39 @@
     [_extension setRequestInterruptionBlock:^(NSUUID *uuid) {
         [weakSelf appTerminationCleanUp];
     }];
+    [self startExtensionRequestWithItem:item retriesLeft:1];
+    
+    return self;
+}
+
+- (void)startExtensionRequestWithItem:(NSExtensionItem *)item retriesLeft:(NSInteger)retriesLeft {
+    __weak typeof(self) weakSelf = self;
     [_extension beginExtensionRequestWithInputItems:@[item] completion:^(NSUUID *identifier) {
-        if(identifier) {
-            [MultitaskManager registerMultitaskContainerWithContainer:self.dataUUID];
-            self.identifier = identifier;
-            self.pid = [self.extension pidForRequestIdentifier:self.identifier];
-            [delegate appSceneVC:self didInitializeWithError:nil];
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) {
+            return;
+        }
+        if (identifier) {
+            [MultitaskManager registerMultitaskContainerWithContainer:strongSelf.dataUUID];
+            strongSelf.identifier = identifier;
+            strongSelf.pid = [strongSelf.extension pidForRequestIdentifier:strongSelf.identifier];
+            [strongSelf.delegate appSceneVC:strongSelf didInitializeWithError:nil];
             dispatch_async(dispatch_get_main_queue(), ^{
-                [self setUpAppPresenter];
+                [strongSelf setUpAppPresenter];
+            });
+        } else if (retriesLeft > 0 && !strongSelf.isAppTerminationCleanUpCalled) {
+            // Brief retry handles orphaned LiveProcess still shutting down after an abrupt quit.
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(400 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+                __strong typeof(weakSelf) retrySelf = weakSelf;
+                if (retrySelf && !retrySelf.isAppTerminationCleanUpCalled) {
+                    [retrySelf startExtensionRequestWithItem:item retriesLeft:retriesLeft - 1];
+                }
             });
         } else {
             NSError* error = [NSError errorWithDomain:@"LiveProcess" code:2 userInfo:@{NSLocalizedDescriptionKey: @"Failed to start app. Child process has unexpectedly crashed"}];
-            [delegate appSceneVC:self didInitializeWithError:error];
+            [strongSelf.delegate appSceneVC:strongSelf didInitializeWithError:error];
         }
     }];
-    
-    return self;
 }
 
 - (void)setUpAppPresenter {
@@ -241,9 +258,19 @@
 - (void)terminate {
     if(self.isAppRunning) {
         [self.extension _kill:SIGTERM];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [self.extension _kill:SIGKILL];
+        __weak typeof(self) weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf) {
+                return;
+            }
+            if (strongSelf.isAppRunning) {
+                [strongSelf.extension _kill:SIGKILL];
+            }
+            [strongSelf appTerminationCleanUp];
         });
+    } else {
+        [self appTerminationCleanUp];
     }
 }
 

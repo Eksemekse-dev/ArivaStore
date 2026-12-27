@@ -283,17 +283,19 @@ class LCAppModel: ObservableObject, Hashable {
         {
             runningLC = (runningLC as NSString).deletingPathExtension
             
-            var openURLComp = URLComponents()
-            openURLComp.scheme = runningLC
-            if let urlStr {
-                openURLComp.host = "open-url"
-                openURLComp.queryItems = [
-                    URLQueryItem(name: "url", value: Data(urlStr.utf8).base64EncodedString())
-                ]
-            }
-            if await UIApplication.shared.canOpenURL(openURLComp.url!) {
-                await UIApplication.shared.open(openURLComp.url!)
-                return
+            if runningLC != UserDefaults.lcAppUrlScheme() {
+                var openURLComp = URLComponents()
+                openURLComp.scheme = runningLC
+                if let urlStr {
+                    openURLComp.host = "open-url"
+                    openURLComp.queryItems = [
+                        URLQueryItem(name: "url", value: Data(urlStr.utf8).base64EncodedString())
+                    ]
+                }
+                if let openURL = openURLComp.url, await UIApplication.shared.canOpenURL(openURL) {
+                    await UIApplication.shared.open(openURL)
+                    return
+                }
             }
         }
         

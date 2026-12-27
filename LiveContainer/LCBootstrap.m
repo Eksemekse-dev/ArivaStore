@@ -836,9 +836,10 @@ int LiveContainerMain(int argc, char *argv[]) {
         selectedContainer = [LCSharedUtils findDefaultContainerWithBundleId:selectedApp];
     }
     NSString* runningLC = [LCSharedUtils getContainerUsingLCSchemeWithFolderName:selectedContainer];
+    NSString* runningLCScheme = [runningLC hasSuffix:@"liveprocess"] ? runningLC.stringByDeletingPathExtension : runningLC;
     // if another instance is running, we just switch to that one, these should be called after uiapplication initialized
-    // however if the running lc is liveprocess and current lc is livecontainer1 we just continue
-    if(selectedApp && runningLC) {
+    // however if the running lc is our own liveprocess (e.g. stale lock after abrupt quit), just continue
+    if(selectedApp && runningLC && ![runningLCScheme isEqualToString:lcAppUrlScheme]) {
         [lcUserDefaults removeObjectForKey:@"selected"];
         [lcUserDefaults removeObjectForKey:@"selectedContainer"];
         

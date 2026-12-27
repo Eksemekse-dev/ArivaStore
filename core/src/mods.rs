@@ -28,7 +28,7 @@ pub fn prepare(ipa: &Path, work: &Path, mods: &Mods) -> Result<PathBuf, String> 
     let _ = fs::remove_dir_all(work);
     if ipa.is_dir() {
         // Zainstalowana aplikacja (np. sam ArivaStore): kopiujemy ją jak rozpakowane IPA.
-        let target = work.join("Payload").join(ipa.file_name().ok_or("Błędna ścieżka aplikacji")?);
+        let target = work.join("Payload").join(ipa.file_name().ok_or("Invalid app path")?);
         copy_dir(ipa, &target)?;
         apply(&target, mods)?;
         if mods.bundle_id.is_empty() {
@@ -36,17 +36,17 @@ pub fn prepare(ipa: &Path, work: &Path, mods: &Mods) -> Result<PathBuf, String> 
         }
         return Ok(target);
     }
-    let file = fs::File::open(ipa).map_err(|e| format!("Nie można otworzyć IPA: {e}"))?;
+    let file = fs::File::open(ipa).map_err(|e| format!("Cannot open IPA: {e}"))?;
     zip::ZipArchive::new(file)
         .and_then(|mut archive| archive.extract(work))
-        .map_err(|e| format!("Nie można rozpakować IPA: {e}"))?;
+        .map_err(|e| format!("Cannot extract IPA: {e}"))?;
 
     let app = fs::read_dir(work.join("Payload"))
-        .map_err(|_| "W IPA nie ma folderu Payload")?
+        .map_err(|_| "IPA is missing the Payload folder")?
         .filter_map(Result::ok)
         .map(|entry| entry.path())
         .find(|path| path.is_dir() && path.extension().is_some_and(|e| e == "app"))
-        .ok_or("W IPA nie ma aplikacji")?;
+        .ok_or("No app bundle found in IPA")?;
     apply(&app, mods)?;
     if mods.bundle_id.is_empty() {
         strip_team_suffix(&app)?;
@@ -109,7 +109,7 @@ fn read_plist(path: &Path) -> Result<Dictionary, String> {
     Value::from_file(path)
         .ok()
         .and_then(Value::into_dictionary)
-        .ok_or_else(|| format!("Nie można odczytać {}", path.display()))
+        .ok_or_else(|| format!("Cannot read {}", path.display()))
 }
 
 fn write_plist(path: &Path, dict: Dictionary) -> Result<(), String> {
@@ -141,12 +141,12 @@ fn apply(app: &Path, mods: &Mods) -> Result<(), String> {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
         if !valid {
-            return Err("Bundle ID może mieć tylko litery a-z, cyfry, kropki i myślniki, np. com.ja.gra".into());
+            return Err("Bundle ID can only contain letters a-z, digits, dots, and hyphens, e.g. com.example.app".into());
         }
         let old = info
             .get("CFBundleIdentifier")
             .and_then(Value::as_string)
-            .ok_or("Aplikacja nie ma bundle ID")?
+            .ok_or("App is missing a bundle ID")?
             .to_string();
         rename_extensions(app, &old, new)?;
         info.insert("CFBundleIdentifier".into(), new.into());
@@ -160,7 +160,7 @@ fn apply(app: &Path, mods: &Mods) -> Result<(), String> {
         let executable = info
             .get("CFBundleExecutable")
             .and_then(Value::as_string)
-            .ok_or("Aplikacja nie ma pliku wykonywalnego")?;
+            .ok_or("App is missing an executable")?;
         crate::macho::inject_all(app, &app.join(executable), &mods.dylibs)?;
     }
 
@@ -213,8 +213,8 @@ fn remove_localized_names(app: &Path) -> Result<(), String> {
 
 fn set_icon(app: &Path, info: &mut Dictionary, files: &[PathBuf]) -> Result<(), String> {
     for file in files {
-        let name = file.file_name().ok_or("Błędna nazwa ikony")?;
-        fs::copy(file, app.join(name)).map_err(|e| format!("Ikona: {e}"))?;
+        let name = file.file_name().ok_or("Invalid icon filename")?;
+        fs::copy(file, app.join(name)).map_err(|e| format!("Icon: {e}"))?;
     }
     for (key, names) in [
         ("CFBundleIcons", &["ArivaIcon60x60"][..]),

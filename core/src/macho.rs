@@ -20,7 +20,7 @@ const LC_LOAD_WEAK_DYLIB: u32 = 0x8000_0018;
 const LC_ENCRYPTION_INFO_64: u32 = 0x2c;
 const HEADER: usize = 32;
 
-const BROKEN: &str = "Uszkodzony lub nieobsługiwany plik Mach-O";
+const BROKEN: &str = "Corrupted or unsupported Mach-O file";
 
 fn le(data: &[u8], at: usize) -> Result<u32, String> {
     let bytes = data.get(at..at + 4).ok_or(BROKEN)?;
@@ -85,7 +85,7 @@ fn inject_slice(slice: &mut [u8], path: &str) -> Result<(), String> {
     for &(kind, at, size) in &list {
         match kind {
             LC_ENCRYPTION_INFO_64 if le(slice, at + 16)? != 0 => {
-                return Err("Aplikacja jest zaszyfrowana (prosto z App Store). Potrzebny jest odszyfrowany IPA.".into());
+                return Err("App is encrypted (straight from the App Store). A decrypted IPA is required.".into());
             }
             LC_LOAD_DYLIB | LC_LOAD_WEAK_DYLIB if dylib_name(slice, at, size)? == path => {
                 return Ok(());
@@ -107,7 +107,7 @@ fn inject_slice(slice: &mut [u8], path: &str) -> Result<(), String> {
     let start = HEADER + used;
     if start + size > limit || slice.get(start..start + size).ok_or(BROKEN)?.iter().any(|&b| b != 0)
     {
-        return Err("W pliku wykonywalnym nie ma miejsca na kolejny dylib".into());
+        return Err("No space left in the executable header for another dylib".into());
     }
 
     put(slice, start, LC_LOAD_DYLIB);
@@ -146,7 +146,7 @@ fn dependencies(data: &[u8]) -> Result<Vec<String>, String> {
             .map(|(_, at, size)| dylib_name(slice, at, size))
             .collect();
     }
-    Err("To nie jest biblioteka dylib dla arm64".into())
+    Err("Not an arm64 dylib library".into())
 }
 
 /// Czy zależność będzie dostępna na telefonie bez jailbreaka.
@@ -172,7 +172,7 @@ pub fn inject_all(app: &Path, executable: &Path, dylibs: &[PathBuf]) -> Result<(
         .filter(|n| n.ends_with(".dylib"))
         .collect();
     if names.len() != dylibs.len() {
-        return Err("Obsługiwane są tylko pliki .dylib".into());
+        return Err("Only .dylib files are supported".into());
     }
 
     let mut binary = fs::read(executable).map_err(|e| e.to_string())?;
@@ -182,12 +182,12 @@ pub fn inject_all(app: &Path, executable: &Path, dylibs: &[PathBuf]) -> Result<(
         // Własny install name biblioteki to LC_ID_DYLIB, więc nie ma go na liście.
         if let Some(missing) = needed.iter().find(|d| !available(app, d, &names)) {
             return Err(format!(
-                "{name} wymaga {missing}, czego nie ma w aplikacji. Tweaki pod jailbreak zwykle nie zadziałają."
+                "{name} requires {missing}, which is not in the app. Jailbreak tweaks usually will not work."
             ));
         }
         let target = frameworks.join(name);
         if target.exists() {
-            return Err(format!("Aplikacja ma już plik Frameworks/{name}"));
+            return Err(format!("App already contains Frameworks/{name}"));
         }
         fs::write(target, data).map_err(|e| e.to_string())?;
         inject(&mut binary, &format!("@executable_path/Frameworks/{name}"))?;
@@ -331,7 +331,7 @@ fn convert_slice_to_dylib(slice: &mut [u8], install_name: &str) -> Result<Option
 /// Konwertuje plik wykonywalny `.app` (`MH_EXECUTE`) na `MH_DYLIB` pod `dlopen`
 /// i zwraca offset wejścia z `LC_MAIN`.
 pub fn convert_to_dylib(executable: &Path) -> Result<Option<u64>, String> {
-    let mut data = fs::read(executable).map_err(|e| format!("Błąd odczytu pliku wykonywalnego: {e}"))?;
+    let mut data = fs::read(executable).map_err(|e| format!("Failed to read executable: {e}"))?;
     let exe_name = executable
         .file_name()
         .and_then(|n| n.to_str())
@@ -342,7 +342,7 @@ pub fn convert_to_dylib(executable: &Path) -> Result<Option<u64>, String> {
             entry = Some(found);
         }
     }
-    fs::write(executable, data).map_err(|e| format!("Błąd zapisu pliku wykonywalnego: {e}"))?;
+    fs::write(executable, data).map_err(|e| format!("Failed to write executable: {e}"))?;
     Ok(entry)
 }
 
