@@ -107,7 +107,6 @@ final class LCAppBannerRootView: UIView {
             iconImageView.heightAnchor.constraint(equalToConstant: 60),
 
             detailStack.leadingAnchor.constraint(equalTo: iconImageView.trailingAnchor, constant: 10),
-            detailStack.trailingAnchor.constraint(lessThanOrEqualTo: runControl.leadingAnchor, constant: -10),
             detailStack.centerYAnchor.constraint(equalTo: centerYAnchor),
 
             runControl.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),

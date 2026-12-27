@@ -57,6 +57,7 @@ struct LCSettingsView: View {
     @AppStorage("LCSideJITServerAddress", store: LCUtils.appGroupUserDefault) var sideJITServerAddress : String = ""
     @AppStorage("LCDeviceUDID", store: LCUtils.appGroupUserDefault) var deviceUDID: String = ""
     @AppStorage("LCJITEnablerType", store: LCUtils.appGroupUserDefault) var JITEnabler: JITEnablerType = .SideJITServer
+    @AppStorage("arivaBuiltInJIT") private var builtInJIT = true
     
     @State var store : Store = .Unknown
     
@@ -160,28 +161,40 @@ struct LCSettingsView: View {
                 }
                 
                 Section {
-                    if JITEnabler == .SideJITServer || JITEnabler == .JITStreamerEBLegacy {
-                        HStack {
-                            Text("lc.settings.JitAddress".loc)
-                            Spacer()
-                            TextField(JITEnabler == .SideJITServer ? "http://x.x.x.x:8080" : "http://[fd00::]:9172", text: $sideJITServerAddress)
-                                .multilineTextAlignment(.trailing)
+                    if #available(iOS 17.4, *) {
+                        Toggle(isOn: $builtInJIT) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("lc.settings.arivaBuiltInJIT".loc)
+                                Text("lc.settings.arivaBuiltInJITDesc".loc)
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
-                    if JITEnabler == .SideJITServer {
-                        HStack {
-                            Text("lc.settings.JitUDID".loc)
-                            Spacer()
-                            TextField("", text: $deviceUDID)
-                                .multilineTextAlignment(.trailing)
+                    if !builtInJIT {
+                        if JITEnabler == .SideJITServer || JITEnabler == .JITStreamerEBLegacy {
+                            HStack {
+                                Text("lc.settings.JitAddress".loc)
+                                Spacer()
+                                TextField(JITEnabler == .SideJITServer ? "http://x.x.x.x:8080" : "http://[fd00::]:9172", text: $sideJITServerAddress)
+                                    .multilineTextAlignment(.trailing)
+                            }
                         }
-                    }
-                    Picker(selection: $JITEnabler) {
-                        ForEach(JITEnablerType.allCases) { enablerType in
-                            Text(enablerType.displayName).tag(enablerType)
+                        if JITEnabler == .SideJITServer {
+                            HStack {
+                                Text("lc.settings.JitUDID".loc)
+                                Spacer()
+                                TextField("", text: $deviceUDID)
+                                    .multilineTextAlignment(.trailing)
+                            }
                         }
-                    } label: {
-                        Text("lc.settings.jitEnabler".loc)
+                        Picker(selection: $JITEnabler) {
+                            ForEach(JITEnablerType.allCases) { enablerType in
+                                Text(enablerType.displayName).tag(enablerType)
+                            }
+                        } label: {
+                            Text("lc.settings.jitEnabler".loc)
+                        }
                     }
 
                 } header: {
@@ -325,53 +338,53 @@ struct LCSettingsView: View {
                             Text("lc.settings.injectLCItself".loc)
                         }
                         Toggle(isOn: $ignoreJITOnLaunch) {
-                            Text("Ignore JIT on Launching App")
+                            Text("lc.settings.dev.ignoreJITOnLaunch".loc)
                         }
                         Toggle(isOn: $keepSelectedWhenQuit) {
-                            Text("Keep Selected App when Quit")
+                            Text("lc.settings.dev.keepSelectedApp".loc)
                         }
                         Toggle(isOn: $waitForDebugger) {
-                            Text("Wait For Debugger")
+                            Text("lc.settings.dev.waitForDebugger".loc)
                         }
                         Toggle(isOn: $sharePrivateDataWithLiveProcess) {
-                            Text("Allow Private Data access from LiveProcess")
+                            Text("lc.settings.dev.allowPrivateData".loc)
                         }
                         Toggle(isOn: $disableLiveProcessWatchdog) {
-                            Text("Disable LiveProcess watchdog termination")
+                            Text("lc.settings.dev.disableWatchdog".loc)
                         }
                         Button {
                             export()
                         } label: {
-                            Text("Export Cert")
+                            Text("lc.settings.dev.exportCert".loc)
                         }
                         Button {
                             exportDyld()
                         } label: {
-                            Text("Export Dyld")
+                            Text("lc.settings.dev.exportDyld".loc)
                         }
                         Button {
                             Task { await nukeSideStore() }
                         } label: {
-                            Text("Nuke SideStore")
+                            Text("lc.settings.dev.nukeSideStore".loc)
                         }
                         Button {
                             exportMainBundle()
                         } label: {
-                            Text("Export Main Bundle")
+                            Text("lc.settings.dev.exportMainBundle".loc)
                         }
                         Button {
                             resetSymbolOffsets()
                         } label: {
-                            Text("Reset Symbol Offsets")
+                            Text("lc.settings.dev.resetSymbolOffsets".loc)
                         }
                         Button {
                             presentFLEXOverlay()
                         } label: {
-                            Text("Show FLEX Overlay")
+                            Text("lc.settings.dev.showFLEX".loc)
                         }
                         .disabled(NSClassFromString("FLEXManager") == nil)
                     } header: {
-                        Text("Developer Settings")
+                        Text("lc.settings.dev.title".loc)
                     } footer: {
                         Text("lc.settings.injectLCItselfDesc".loc)
                     }

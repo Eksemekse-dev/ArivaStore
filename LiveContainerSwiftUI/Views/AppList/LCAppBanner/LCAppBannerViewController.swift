@@ -107,41 +107,10 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
             }
         }
 
-        // Only Ariva's built-in JIT gets a launch-mode picker. Other apps keep
-        // the original launch path and their existing multitasking behavior.
-        if ArivaJITEngine.launchWithBuiltIn {
-            presentJITLaunchModePicker()
-            return
-        }
-
+        // Standard launch: JIT is handled automatically by the selected engine.
         Task { [weak self] in
             await self?.runApp()
         }
-    }
-
-    private func presentJITLaunchModePicker() {
-        let alert = UIAlertController(
-            title: "lc.appBanner.jitLaunchModeTitle".loc,
-            message: "lc.appBanner.jitLaunchModeMessage".loc,
-            preferredStyle: .actionSheet
-        )
-        alert.addAction(UIAlertAction(title: "lc.appBanner.run".loc, style: .default) { [weak self] _ in
-            Task { [weak self] in
-                await self?.runApp(multitask: false)
-            }
-        })
-        alert.addAction(UIAlertAction(title: "lc.appBanner.multitask".loc, style: .default) { [weak self] _ in
-            Task { [weak self] in
-                await self?.runApp(multitask: true)
-            }
-        })
-        alert.addAction(UIAlertAction(title: "lc.common.cancel".loc, style: .cancel))
-
-        if let popover = alert.popoverPresentationController {
-            popover.sourceView = bannerView.runControl
-            popover.sourceRect = bannerView.runControl.bounds
-        }
-        present(alert, animated: true)
     }
 
     private func runApp(multitask: Bool? = nil) async {
@@ -179,7 +148,7 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
                     self?.refreshView()
                 }
             }
-            menuChildren.append(UIMenu(title: "Containers", options: .displayInline, children: containerActions))
+            menuChildren.append(UIMenu(title: "lc.appBanner.containers".loc, options: .displayInline, children: containerActions))
         }
 
         // 2. Main Section
@@ -190,19 +159,6 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
                 image: UIImage(systemName: "folder")
             ) { [weak self] _ in
                 self?.openDataFolder()
-            })
-        }
-
-        // Multitask Toggle
-        if #available(iOS 16.0, *) {
-            let shouldLaunchInMultitaskMode = model.shouldLaunchInMultitaskMode
-            sectionChildren.append(UIAction(
-                title: shouldLaunchInMultitaskMode ? "lc.appBanner.run".loc : "lc.appBanner.multitask".loc,
-                image: UIImage(systemName: shouldLaunchInMultitaskMode ? "play.fill" : "macwindow.badge.plus")
-            ) { [weak self] _ in
-                Task { [weak self] in
-                    await self?.runApp(multitask: !shouldLaunchInMultitaskMode)
-                }
             })
         }
 
