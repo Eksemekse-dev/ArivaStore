@@ -254,7 +254,7 @@ class LCAppModel: ObservableObject, Hashable {
             guard classicMode == 0 else {
                 throw "Wbudowany JIT nie działa w trybie klasycznym tej aplikacji."
             }
-            multitask = true
+            // Keep the selected launch mode: standard JIT or multitasking.
         }
         
         if MultitaskManager.isMultitasking() || multitask,
