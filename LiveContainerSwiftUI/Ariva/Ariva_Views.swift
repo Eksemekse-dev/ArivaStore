@@ -918,7 +918,7 @@ struct ArivaSettingsView: View {
                     TextField("10.7.0.1", text: model.$deviceIP).keyboardType(.numbersAndPunctuation).arivaField()
                 }
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Port").font(.system(size: 12)).foregroundColor(.arivaMuted)
+                    Text(model.tr("Port", "Port")).font(.system(size: 12)).foregroundColor(.arivaMuted)
                     TextField("49152", value: model.$rpPort, format: .number.grouping(.never))
                         .keyboardType(.numberPad).arivaField()
                 }
