@@ -353,10 +353,17 @@
     }
 }
 
+- (void)dealloc {
+    @try {
+        [NSUserDefaults.lcSharedDefaults removeObserver:self forKeyPath:@"LCMultitaskBottomWindowBar"];
+    } @catch (NSException *exception) {
+    }
+}
+
 - (void)appSceneVCAppDidExit:(AppSceneViewController*)vc {
     BOOL skipTerminationScreen = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCSkipTerminatedScreen"];
     BOOL isManual = _isAppTerminationRequested;
-    if(isManual || skipTerminationScreen) {
+    if(isManual || skipTerminationScreen || self.hideMultitaskChrome) {
         
         MultitaskDockManager *dock = [MultitaskDockManager shared];
         if (!self.hideMultitaskChrome) {
@@ -364,12 +371,15 @@
         } else {
             [dock showDockIfNeeded];
         }
+        [MultitaskManager unregisterMultitaskContainerWithContainer:self.dataUUID];
         
         self.view.layer.masksToBounds = NO;
-        [UIView transitionWithView:self.view duration:0.4 options:UIViewAnimationOptionTransitionCurlUp animations:^{
+        [UIView transitionWithView:self.view duration:0.35 options:UIViewAnimationOptionTransitionCurlUp animations:^{
             self.view.hidden = YES;
         } completion:^(BOOL b){
             [self.view removeFromSuperview];
+            [self willMoveToParentViewController:nil];
+            [self removeFromParentViewController];
         }];
         
         if(skipTerminationScreen) {
@@ -388,19 +398,33 @@
 
 - (void)appSceneVC:(AppSceneViewController*)vc didInitializeWithError:(NSError *)error {
     dispatch_async(dispatch_get_main_queue(), ^{
+        void (^handler)(NSNumber *, NSError *) = self.pidAvailableHandler;
+        self.pidAvailableHandler = nil;
         if(error) {
+            if (handler) {
+                handler(nil, error);
+            }
+            _isAppTerminationRequested = true;
             [vc appTerminationCleanUp];
-            UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"lc.common.error".loc message:error.localizedDescription preferredStyle:UIAlertControllerStyleAlert];
-            [alert addAction:[UIAlertAction actionWithTitle:@"lc.common.ok".loc style:UIAlertActionStyleCancel handler:nil]];
-            [alert addAction:[UIAlertAction actionWithTitle:@"lc.common.copy".loc style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull action) {
-                UIPasteboard.generalPasteboard.string = error.localizedDescription;
-            }]];
-            [self presentViewController:alert animated:YES completion:nil];
+            if (!handler) {
+                UIViewController *presenter = [self targetWindow].rootViewController;
+                while (presenter.presentedViewController) {
+                    presenter = presenter.presentedViewController;
+                }
+                UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"lc.common.error".loc message:error.localizedDescription preferredStyle:UIAlertControllerStyleAlert];
+                [alert addAction:[UIAlertAction actionWithTitle:@"lc.common.ok".loc style:UIAlertActionStyleCancel handler:nil]];
+                [alert addAction:[UIAlertAction actionWithTitle:@"lc.common.copy".loc style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull action) {
+                    UIPasteboard.generalPasteboard.string = error.localizedDescription;
+                }]];
+                if (presenter) {
+                    [presenter presentViewController:alert animated:YES completion:nil];
+                }
+            }
         } else {
             self.pid = vc.pid;
             [self updateOriginalFrame];
-            if (self.pidAvailableHandler) {
-                self.pidAvailableHandler(@(self.pid), nil);
+            if (handler) {
+                handler(@(self.pid), nil);
             }
         }
     });

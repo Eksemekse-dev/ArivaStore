@@ -92,17 +92,37 @@
     }
     item.userInfo = userInfo;
     
-    __weak typeof(self) weakSelf = self;
-    [_extension setRequestCancellationBlock:^(NSUUID *uuid, NSError *error) {
-        [weakSelf appTerminationCleanUp];
-        [weakSelf.delegate appSceneVC:weakSelf didInitializeWithError:error];
-    }];
-    [_extension setRequestInterruptionBlock:^(NSUUID *uuid) {
-        [weakSelf appTerminationCleanUp];
-    }];
-    [self startExtensionRequestWithItem:item retriesLeft:1];
+    [self configureExtensionHandlers];
+    [self startExtensionRequestWithItem:item retriesLeft:2];
     
     return self;
+}
+
+- (void)configureExtensionHandlers {
+    __weak typeof(self) weakSelf = self;
+    [_extension setRequestCancellationBlock:^(NSUUID *uuid, NSError *error) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) {
+            return;
+        }
+        if (strongSelf.identifier && uuid && ![uuid isEqual:strongSelf.identifier]) {
+            return;
+        }
+        [strongSelf appTerminationCleanUp];
+        if (error) {
+            [strongSelf.delegate appSceneVC:strongSelf didInitializeWithError:error];
+        }
+    }];
+    [_extension setRequestInterruptionBlock:^(NSUUID *uuid) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) {
+            return;
+        }
+        if (strongSelf.identifier && uuid && ![uuid isEqual:strongSelf.identifier]) {
+            return;
+        }
+        [strongSelf appTerminationCleanUp];
+    }];
 }
 
 - (void)startExtensionRequestWithItem:(NSExtensionItem *)item retriesLeft:(NSInteger)retriesLeft {
@@ -116,17 +136,30 @@
             [MultitaskManager registerMultitaskContainerWithContainer:strongSelf.dataUUID];
             strongSelf.identifier = identifier;
             strongSelf.pid = [strongSelf.extension pidForRequestIdentifier:strongSelf.identifier];
+            if (strongSelf.pid <= 0) {
+                NSError *error = [NSError errorWithDomain:@"LiveProcess" code:3 userInfo:@{NSLocalizedDescriptionKey: @"Failed to obtain PID from LiveProcess"}];
+                [strongSelf.delegate appSceneVC:strongSelf didInitializeWithError:error];
+                return;
+            }
             [strongSelf.delegate appSceneVC:strongSelf didInitializeWithError:nil];
             dispatch_async(dispatch_get_main_queue(), ^{
-                [strongSelf setUpAppPresenter];
+                [strongSelf setUpAppPresenterWithRetriesLeft:2];
             });
         } else if (retriesLeft > 0 && !strongSelf.isAppTerminationCleanUpCalled) {
-            // Brief retry handles orphaned LiveProcess still shutting down after an abrupt quit.
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(400 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+            // Recreate NSExtension and retry to handle orphaned LiveProcess shutting down after an abrupt quit.
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(600 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
                 __strong typeof(weakSelf) retrySelf = weakSelf;
-                if (retrySelf && !retrySelf.isAppTerminationCleanUpCalled) {
-                    [retrySelf startExtensionRequestWithItem:item retriesLeft:retriesLeft - 1];
+                if (!retrySelf || retrySelf.isAppTerminationCleanUpCalled) {
+                    return;
                 }
+                NSError *extError = nil;
+                NSExtension *freshExt = [NSExtension extensionWithIdentifier:LCUtils.liveProcessBundleIdentifier error:&extError];
+                if (freshExt && !extError) {
+                    freshExt.preferredLanguages = @[];
+                    retrySelf.extension = freshExt;
+                    [retrySelf configureExtensionHandlers];
+                }
+                [retrySelf startExtensionRequestWithItem:item retriesLeft:retriesLeft - 1];
             });
         } else {
             NSError* error = [NSError errorWithDomain:@"LiveProcess" code:2 userInfo:@{NSLocalizedDescriptionKey: @"Failed to start app. Child process has unexpectedly crashed"}];
@@ -135,11 +168,25 @@
     }];
 }
 
-- (void)setUpAppPresenter {
+- (void)setUpAppPresenterWithRetriesLeft:(NSInteger)retriesLeft {
+    if (self.isAppTerminationCleanUpCalled) {
+        return;
+    }
     RBSProcessPredicate* predicate = [PrivClass(RBSProcessPredicate) predicateMatchingIdentifier:@(self.pid)];
     FBProcessManager *manager = [PrivClass(FBProcessManager) sharedInstance];
     // At this point, the process is spawned and we're ready to create a scene to render in our app
     RBSProcessHandle* processHandle = [PrivClass(RBSProcessHandle) handleForPredicate:predicate error:nil];
+    if (!processHandle) {
+        if (retriesLeft > 0 && self.isAppRunning) {
+            __weak typeof(self) weakSelf = self;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(150 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+                [weakSelf setUpAppPresenterWithRetriesLeft:retriesLeft - 1];
+            });
+            return;
+        }
+        [self appTerminationCleanUp];
+        return;
+    }
     [manager registerProcessForAuditToken:processHandle.auditToken];
     UIApplicationSceneSpecification *specification = [UIApplicationSceneSpecification specification];
     
@@ -245,10 +292,7 @@
         [self openURLScheme:launchUrl];
     }
     
-    __weak typeof(self) weakSelf = self;
-    [self.extension setRequestInterruptionBlock:^(NSUUID *uuid) {
-        [weakSelf appTerminationCleanUp];
-    }];
+    [self configureExtensionHandlers];
     self.contentView.layer.anchorPoint = CGPointMake(0, 0);
     self.contentView.layer.position = CGPointMake(0, 0);
     
@@ -372,6 +416,7 @@
     _isAppTerminationCleanUpCalled = true;
     dispatch_async(dispatch_get_main_queue(), ^{
         if(self.sceneID) {
+            [self.view.window.windowScene _unregisterSettingsDiffActionArrayForKey:self.sceneID];
             [[PrivClass(FBSceneManager) sharedInstance] destroyScene:self.sceneID withTransitionContext:nil];
         }
         if(self.usesHostingControllerAPI) {
