@@ -427,6 +427,16 @@ private enum ArivaAppJIT {
 @MainActor
 private func arivaOpen(_ app: LCAppModel, sharedModel: SharedModel, multitask: Bool = false, fail: @escaping (String) -> Void) {
     let defaults = UserDefaults.standard
+    if multitask {
+        Task {
+            do {
+                try await app.runApp(forceJIT: false, multitask: true)
+            } catch {
+                fail(error.localizedDescription)
+            }
+        }
+        return
+    }
     let choice = defaults.object(forKey: ArivaAppJIT.autoKey(app)) as? Bool
     if let choice {
         let script = defaults.string(forKey: ArivaAppJIT.scriptKey(app))
