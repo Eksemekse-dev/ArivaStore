@@ -70,6 +70,21 @@ struct ArivaGlass: ViewModifier {
 }
 
 extension View {
+    /// Oficjalne Liquid Glass Apple (iOS 26+), gdy włączone; w przeciwnym razie nasz wygląd.
+    @ViewBuilder
+    func arivaSurface<S: Shape, Fallback: View>(_ shape: S, liquid: Bool, tint: Color?,
+                                                @ViewBuilder fallback: (Self) -> Fallback) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *), liquid {
+            self.glassEffect(.regular.tint(tint).interactive(), in: shape)
+        } else {
+            fallback(self)
+        }
+        #else
+        fallback(self)
+        #endif
+    }
+
     func arivaGlass(_ radius: CGFloat = 30) -> some View { modifier(ArivaGlass(radius: radius)) }
 
     /// Duża karta sekcji jak w projekcie.
@@ -136,15 +151,18 @@ private struct ArivaPill: View {
             .foregroundColor(filled ? .white : .arivaInk)
             .padding(.horizontal, 18)
             .frame(maxWidth: wide ? .infinity : nil, minHeight: 44)
-            .background {
-                if filled {
-                    Capsule().fill(model.accentColor)
-                        .shadow(color: model.accentColor.opacity(0.3), radius: 10, y: 6)
-                } else {
-                    Capsule().fill(Color.white.opacity(scheme == .dark ? 0.08 : 0.7))
-                }
+            .arivaSurface(Capsule(), liquid: model.liquidGlass, tint: filled ? model.accentColor : nil) { label in
+                label
+                    .background {
+                        if filled {
+                            Capsule().fill(model.accentColor)
+                                .shadow(color: model.accentColor.opacity(0.3), radius: 10, y: 6)
+                        } else {
+                            Capsule().fill(Color.white.opacity(scheme == .dark ? 0.08 : 0.7))
+                        }
+                    }
+                    .overlay { Capsule().strokeBorder(Color.white.opacity(scheme == .dark ? 0.14 : 0.8)) }
             }
-            .overlay { Capsule().strokeBorder(Color.white.opacity(scheme == .dark ? 0.14 : 0.8)) }
             .opacity(enabled ? 1 : 0.45)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(.spring(response: 0.25, dampingFraction: 0.7), value: configuration.isPressed)
@@ -153,6 +171,7 @@ private struct ArivaPill: View {
 
 /// Segmenty z przesuwającą się „soczewką”.
 struct ArivaSegments<Value: Hashable>: View {
+    @EnvironmentObject var model: ArivaModel
     @Environment(\.colorScheme) var scheme
     let options: [(value: Value, title: String, icon: String?)]
     @Binding var selection: Value
@@ -181,11 +200,13 @@ struct ArivaSegments<Value: Hashable>: View {
                 .foregroundColor(selection == value ? .arivaInk : .arivaMuted)
                 .padding(.horizontal, 14)
                 .frame(minHeight: 36)
-                .background {
-                    if selection == value {
-                        Capsule().fill(Color.white.opacity(scheme == .dark ? 0.16 : 0.95))
-                            .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
-                            .matchedGeometryEffect(id: "lens", in: lens)
+                .arivaSurface(Capsule(), liquid: model.liquidGlass && selection == value, tint: nil) { label in
+                    label.background {
+                        if selection == value {
+                            Capsule().fill(Color.white.opacity(scheme == .dark ? 0.16 : 0.95))
+                                .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
+                                .matchedGeometryEffect(id: "lens", in: lens)
+                        }
                     }
                 }
                 .contentShape(Capsule())
@@ -232,7 +253,8 @@ struct ArivaTabBar: View {
             item(.arivaMore, model.tr("Ustawienia", "Settings"), "gearshape")
         }
         .padding(8)
-        .arivaGlass(36)
+        .arivaSurface(RoundedRectangle(cornerRadius: 36, style: .continuous),
+                      liquid: model.liquidGlass, tint: nil) { $0.arivaGlass(36) }
         .padding(.horizontal, 12)
         .padding(.top, 6)
         .padding(.bottom, 4)

@@ -98,7 +98,7 @@ enum ArivaJITEngine {
 }
 
 /// Cicha pętla audio: bez niej iOS usypia ArivaStore, gdy na wierzch wejdzie debugowana aplikacja.
-private final class ArivaKeepAlive {
+final class ArivaKeepAlive {
     private var engine: AVAudioEngine?
 
     func start() {

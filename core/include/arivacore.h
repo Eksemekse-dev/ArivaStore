@@ -13,4 +13,7 @@ char *ariva_refresh(const char *request, ariva_progress_fn progress, ariva_ask_f
 char *ariva_list_apps(const char *request);
 char *ariva_unpack_ipa(const char *request);
 char *ariva_export_certificate(ariva_ask_fn choose, void *ctx);
+typedef void (*ariva_event_fn)(void *ctx, const char *event);
+char *ariva_pair_host(const char *request, ariva_event_fn event, void *ctx);
+void ariva_pair_cancel(void);
 void ariva_free(char *value);

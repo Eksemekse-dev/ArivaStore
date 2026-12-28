@@ -22,6 +22,7 @@ struct LCTabView: View {
     let pub = NotificationCenter.default.publisher(for: UIScene.didDisconnectNotification)
     
     @StateObject private var arivaModel = ArivaModel()
+    @AppStorage("arivaOnboardingDone") private var arivaOnboardingDone = false
 
     /// Ustawienia, tweaki i źródła LC otwierają się nad zakładką „Aplikacje LC”.
     private static let sheetTabs: [LCTabIdentifier] = [.settings, .tweaks, .sources]
@@ -83,7 +84,14 @@ struct LCTabView: View {
     @ViewBuilder
     private var arivaTabs: some View {
         if #available(iOS 16.0, *) {
-            tabs
+            Group {
+                // Link lub plik otwierający aplikację ma pierwszeństwo przed konfiguracją.
+                if arivaOnboardingDone || sharedModel.deepLink != nil {
+                    tabs
+                } else {
+                    ArivaOnboardingView()
+                }
+            }
                 .modifier(ArivaOverlays())
                 .environmentObject(arivaModel)
                 .tint(arivaModel.accentColor)

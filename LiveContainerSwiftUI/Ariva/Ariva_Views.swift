@@ -140,12 +140,16 @@ struct ArivaStoreView: View {
             HStack(spacing: 10) {
                 Button(model.tr("Szczegóły", "Details")) { detail = app }
                     .padding(.horizontal, 18).frame(minHeight: 44)
-                    .background(Color.white.opacity(0.18), in: Capsule())
+                    .arivaSurface(Capsule(), liquid: model.liquidGlass, tint: nil) {
+                        $0.background(Color.white.opacity(0.18), in: Capsule())
+                    }
                 Button { model.install(app) } label: {
                     Label(model.tr("Pobierz", "Get"), systemImage: "arrow.up.right")
                 }
                 .padding(.horizontal, 18).frame(minHeight: 44)
-                .background(model.accentColor, in: Capsule())
+                .arivaSurface(Capsule(), liquid: model.liquidGlass, tint: model.accentColor) {
+                    $0.background(model.accentColor, in: Capsule())
+                }
                 .disabled(model.busy != nil)
             }
             .font(.system(size: 15, weight: .semibold))
@@ -801,7 +805,7 @@ struct ArivaSettingsView: View {
     @EnvironmentObject var sharedModel: SharedModel
     @Environment(\.colorScheme) private var scheme
     @State private var password = ""
-    @State private var importing = false
+    @AppStorage("arivaOnboardingDone") private var onboarded = false
     @State private var showingMultitaskSettings = false
     @AppStorage(ArivaBackground.enabledKey) private var backgroundRefresh = true
     @AppStorage("arivaBuiltInJIT") private var builtInJIT = false
@@ -812,6 +816,8 @@ struct ArivaSettingsView: View {
             ArivaTitle(title: model.tr("Ustawienia", "Settings"),
                        subtitle: model.tr("Wygląd Liquid Glass, motyw, język, główny kolor aplikacji, Apple ID oraz informacje o projekcie.",
                                           "Liquid Glass look, theme, language, accent color, Apple ID and project info."))
+            Button(model.tr("Uruchom ponownie konfigurację wstępną", "Run initial setup again")) { onboarded = false }
+                .buttonStyle(ArivaPillStyle(wide: true))
             appearance
             engine
             account
@@ -820,9 +826,6 @@ struct ArivaSettingsView: View {
             container
             advanced
             about
-        }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
-            if case .success(let url) = result { model.importPairing(from: url) }
         }
         .sheet(isPresented: $showingMultitaskSettings) {
             NavigationStack {
@@ -867,6 +870,14 @@ struct ArivaSettingsView: View {
                         .labelsHidden()
                         .frame(width: 44, height: 44)
                     Text(model.tr("Własny", "Custom")).font(.system(size: 11)).foregroundColor(.arivaMuted)
+                }
+            }
+            if #available(iOS 26.0, *) {
+                Divider()
+                Toggle(isOn: model.$liquidGlass) {
+                    row(model.tr("Prawdziwe Liquid Glass", "Real Liquid Glass"), icon: nil,
+                        detail: model.tr("Przyciski i pasek w oficjalnym szkle Apple.",
+                                         "Buttons and tab bar use Apple's official glass."))
                 }
             }
             Divider()
@@ -970,12 +981,7 @@ struct ArivaSettingsView: View {
             ArivaCardTitle(title: model.tr("Urządzenie i RPPairing", "Device and RPPairing"),
                            subtitle: model.tr("Połączenie lokalnego tunelu LocalDevVPN dla debuggera JIT.",
                                               "LocalDevVPN tunnel connection for the JIT debugger."))
-            HStack {
-                Text(model.tr("Plik parowania", "Pairing file")).foregroundColor(.arivaMuted)
-                Spacer()
-                Text(model.hasPairing ? model.tr("Wczytany", "Loaded") : model.tr("Brak", "Missing"))
-                    .font(.system(size: 14, design: .monospaced))
-            }
+            ArivaPairingPanel()
             Divider()
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 6) {
@@ -987,13 +993,6 @@ struct ArivaSettingsView: View {
                     TextField("49152", value: model.$rpPort, format: .number.grouping(.never))
                         .keyboardType(.numberPad).arivaField()
                 }
-            }
-            HStack(spacing: 10) {
-                Button(model.tr("Importuj parowanie", "Import pairing")) { importing = true }
-                    .buttonStyle(ArivaPillStyle(wide: true))
-                Button(model.tr("Sprawdź", "Test")) { model.testDevice() }
-                    .buttonStyle(ArivaPillStyle(filled: true, wide: true))
-                    .disabled(!model.hasPairing || model.busy != nil)
             }
         }
         .arivaCard()

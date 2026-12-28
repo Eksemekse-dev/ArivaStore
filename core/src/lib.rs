@@ -6,6 +6,7 @@
 mod device;
 mod macho;
 mod mods;
+mod pair;
 
 use std::{
     ffi::{CStr, CString, c_char, c_void},
@@ -38,6 +39,7 @@ type Store = Sideloader<MaxCertsCallbackBox, ExtensionsBehaviorCallbackBox>;
 /// Pytanie do użytkownika (kod 2FA albo wybór certyfikatu); zwraca JSON. Bufor należy do wywołującego
 /// i musi być zaalokowany przez `malloc` (np. `strdup`).
 pub type AskFn = extern "C" fn(ctx: *mut c_void, params: *const c_char) -> *mut c_char;
+pub type ProgressEventFn = extern "C" fn(ctx: *mut c_void, event: *const c_char);
 pub type ProgressFn = extern "C" fn(ctx: *mut c_void, fraction: f64);
 
 unsafe extern "C" {
@@ -691,6 +693,31 @@ pub unsafe extern "C" fn ariva_free(value: *mut c_char) {
     if !value.is_null() {
         drop(unsafe { CString::from_raw(value) });
     }
+}
+
+/// Parowanie na samym iPhonie. Blokuje do końca parowania; `event` dostaje JSON ze stanem.
+///
+/// # Safety
+/// `request` to ważny napis C, a `ctx` żyje do powrotu z funkcji.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ariva_pair_host(
+    request: *const c_char,
+    event: ProgressEventFn,
+    ctx: *mut c_void,
+) -> *mut c_char {
+    let ctx = Ctx(ctx);
+    respond(unsafe { parse::<pair::PairRequest>(request) }.and_then(|req| {
+        runtime().block_on(pair::pair(req, move |value| {
+            if let Ok(text) = CString::new(value.to_string()) {
+                event(ctx.ptr(), text.as_ptr());
+            }
+        }))
+    }))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ariva_pair_cancel() {
+    pair::cancel();
 }
 
 #[cfg(test)]

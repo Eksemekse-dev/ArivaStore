@@ -24,6 +24,7 @@ final class ArivaModel: ObservableObject {
     @AppStorage("sources") private var sourceList = ""
     @AppStorage("increasedMemoryLimit") var increasedMemoryLimit = true
     @AppStorage("arivaAccentHex") var accentHex = "#0A84FF"
+    @AppStorage("arivaLiquidGlass") var liquidGlass = false
     @AppStorage("arivaGlassIntensity") var glassIntensity = "standard"
     @AppStorage("arivaColorSchemeMode") var colorSchemeMode = "system"
     @AppStorage("arivaLanguage") var language = "en"

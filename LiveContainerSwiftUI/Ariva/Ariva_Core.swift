@@ -92,6 +92,11 @@ private final class ArivaInstallContext {
     }
 }
 
+private final class ArivaPairContext {
+    let event: (String) -> Void
+    init(_ event: @escaping (String) -> Void) { self.event = event }
+}
+
 enum ArivaCore {
     private struct Envelope<T: Decodable>: Decodable {
         let ok: T?
@@ -242,6 +247,22 @@ enum ArivaCore {
         let version: String?
         let debuggable: Bool
     }
+
+    /// Blokuje do końca parowania; `event` przychodzi z wątku w tle.
+    static func pairHost(_ request: [String: Any], event: @escaping (String) -> Void) async throws {
+        struct Empty: Decodable {}
+        let body = try json(request)
+        let _: Empty = try await background {
+            let context = Unmanaged.passRetained(ArivaPairContext(event))
+            defer { context.release() }
+            return try decode(ariva_pair_host(body, { ctx, text in
+                guard let ctx, let text else { return }
+                Unmanaged<ArivaPairContext>.fromOpaque(ctx).takeUnretainedValue().event(String(cString: text))
+            }, context.toOpaque()))
+        }
+    }
+
+    static func cancelPairing() { ariva_pair_cancel() }
 
     static func listApps(_ request: [String: Any]) async throws -> [DeviceApp] {
         let body = try json(request)
