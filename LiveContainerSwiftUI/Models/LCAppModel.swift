@@ -248,8 +248,11 @@ class LCAppModel: ObservableObject, Hashable {
         let requestedMultitask = classicMode == 0 ? (multitask ?? shouldLaunchInMultitaskMode) : false
         var multitask = requestedMultitask
 
+        // Respect per-app Auto-JIT setting even when launched via link or Home Screen profile (where forceJIT is nil).
+        let perAppAutoJIT = UserDefaults.standard.object(forKey: "arivaAutoJIT." + (appInfo.relativeBundlePath ?? "")) as? Bool
+        let effectiveForceJIT = forceJIT ?? perAppAutoJIT
         // Wbudowany debugger ArivaStore: cel musi być osobnym procesem, więc zawsze okno LiveProcess.
-        let arivaJIT = forceJIT != false && (arivaScript != nil || ArivaJITEngine.launchWithBuiltIn)
+        let arivaJIT = effectiveForceJIT != false && (arivaScript != nil || perAppAutoJIT == true || ArivaJITEngine.launchWithBuiltIn)
         var hideChrome = false
         if arivaJIT {
             try ArivaJITEngine.checkReady()
@@ -363,8 +366,8 @@ class LCAppModel: ObservableObject, Hashable {
         UserDefaults.standard.set(uiSelectedContainer?.folderName, forKey: "selectedContainer")
         
         var jitNeeded = appInfo.isJITNeeded || appInfo.is32bit
-        if let forceJIT {
-            jitNeeded = forceJIT
+        if let effectiveForceJIT {
+            jitNeeded = effectiveForceJIT
         }
         if arivaJIT {
             jitNeeded = true

@@ -403,11 +403,11 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                     Task { await openWebView(urlString: webpageUrlStr) }
                     UserDefaults.standard.set(nil, forKey: "webPageToOpen")
                 }
-                
-                guard sharedModel.selectedTab == .apps, let link = sharedModel.deepLink else { return }
+                isViewAppeared = true
+            }
+            if sharedModel.selectedTab == .apps, let link = sharedModel.deepLink {
                 sharedModel.deepLink = nil
                 handleURL(url: link)
-                isViewAppeared = true
             }
         }
         .onChange(of: sharedModel.deepLink) { link in
@@ -997,6 +997,10 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     func launchAppWithBundleId(bundleId : String, container : String?, urlStr: String? = nil, forceJIT: Bool? = nil) async {
         if bundleId == "" {
             return
+        }
+        // On cold start from a Home Screen profile, sharedModel.apps can still be loading briefly.
+        for _ in 0..<10 where sharedModel.apps.isEmpty && sharedModel.hiddenApps.isEmpty {
+            try? await Task.sleep(nanoseconds: 100_000_000)
         }
         var appFound : LCAppModel? = nil
         var isFoundAppLocked = false

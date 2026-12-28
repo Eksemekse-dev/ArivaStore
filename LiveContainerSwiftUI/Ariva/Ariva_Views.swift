@@ -714,11 +714,15 @@ private struct ArivaInsideSheet: View {
 
     private var launchURLString: String? {
         guard let relativeBundlePath = app.appInfo.relativeBundlePath else { return nil }
-        let scheme = UserDefaults.lcAppUrlScheme() ?? "livecontainer"
+        var components = URLComponents()
+        components.scheme = UserDefaults.lcAppUrlScheme() ?? "livecontainer"
+        components.host = "livecontainer-launch"
+        var items = [URLQueryItem(name: "bundle-name", value: relativeBundlePath)]
         if let folderName = app.uiSelectedContainer?.folderName {
-            return "\(scheme)://livecontainer-launch?bundle-name=\(relativeBundlePath)&container-folder-name=\(folderName)"
+            items.append(URLQueryItem(name: "container-folder-name", value: folderName))
         }
-        return "\(scheme)://livecontainer-launch?bundle-name=\(relativeBundlePath)"
+        components.queryItems = items
+        return components.url?.absoluteString
     }
 
     private func addToHomeScreenProfile() {

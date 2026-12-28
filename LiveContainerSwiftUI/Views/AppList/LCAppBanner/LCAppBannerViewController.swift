@@ -109,7 +109,8 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
 
         // Only Ariva's built-in JIT gets a launch-mode picker. Other apps keep
         // the original launch path and their existing multitasking behavior.
-        if ArivaJITEngine.launchWithBuiltIn {
+        let perAppAutoJIT = UserDefaults.standard.object(forKey: "arivaAutoJIT." + (configuration.model.appInfo.relativeBundlePath ?? "")) as? Bool
+        if perAppAutoJIT ?? ArivaJITEngine.launchWithBuiltIn {
             presentJITLaunchModePicker()
             return
         }
