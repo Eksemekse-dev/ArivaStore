@@ -560,16 +560,37 @@ private struct ArivaSheetHeader: View {
     }
 }
 
+private struct ArivaPNGDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.png] }
+    let data: Data
+
+    init(data: Data) { self.data = data }
+
+    init(configuration: ReadConfiguration) throws {
+        self.data = configuration.file.regularFileContents ?? Data()
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: data)
+    }
+}
+
 @available(iOS 16.0, *)
 private struct ArivaInsideSheet: View {
     @EnvironmentObject var model: ArivaModel
     @EnvironmentObject var sharedModel: SharedModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var app: LCAppModel
     @State private var autoJIT = false
     @State private var script = "universal.js"
     @State private var deleting = false
     @State private var error: String?
+    @State private var showingProfile = false
+    @State private var profileURL = URL(string: "https://apple.com")!
+    @State private var copiedLink = false
+    @State private var exportingIcon = false
+    @State private var iconDocument: ArivaPNGDocument?
 
     var body: some View {
         ScrollView {
@@ -623,6 +644,33 @@ private struct ArivaInsideSheet: View {
                     Label(model.tr("Wielozadaniowość", "Multitask"), systemImage: "macwindow.badge.plus")
                 }
                 .buttonStyle(ArivaPillStyle(wide: true))
+                Divider()
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(model.tr("Skrót i ikona", "Shortcut and icon"))
+                        .font(.system(size: 13)).foregroundColor(.arivaMuted)
+                    Button {
+                        addToHomeScreenProfile()
+                    } label: {
+                        Label(model.tr("Dodaj do ekranu głównego (profil)", "Add to Home Screen (profile)"), systemImage: "plus.app")
+                    }
+                    .buttonStyle(ArivaPillStyle(wide: true))
+                    HStack(spacing: 10) {
+                        Button {
+                            copyLaunchLink()
+                        } label: {
+                            Label(copiedLink ? model.tr("Skopiowano", "Copied") : model.tr("Kopiuj link", "Copy link"),
+                                  systemImage: copiedLink ? "checkmark" : "link")
+                        }
+                        .buttonStyle(ArivaPillStyle(wide: true))
+                        Button {
+                            saveIconToFiles()
+                        } label: {
+                            Label(model.tr("Zapisz ikonę", "Save icon"), systemImage: "square.and.arrow.down")
+                        }
+                        .buttonStyle(ArivaPillStyle(wide: true))
+                    }
+                }
+                Divider()
                 Button(role: .destructive) { deleting = true } label: {
                     Label(model.tr("Usuń aplikację", "Delete app"), systemImage: "trash")
                 }
@@ -644,6 +692,73 @@ private struct ArivaInsideSheet: View {
         } message: {
             Text(error ?? "")
         }
+        .fullScreenCover(isPresented: $showingProfile) {
+            SafariView(url: $profileURL)
+        }
+        .fileExporter(
+            isPresented: $exportingIcon,
+            document: iconDocument,
+            contentType: .png,
+            defaultFilename: safeIconFilename
+        ) { result in
+            if case .failure(let failure) = result {
+                self.error = failure.localizedDescription
+            }
+        }
+    }
+
+    private var safeIconFilename: String {
+        let raw = app.appInfo.displayName() ?? "App"
+        return raw.replacingOccurrences(of: "/", with: "_") + " Icon"
+    }
+
+    private var launchURLString: String? {
+        guard let relativeBundlePath = app.appInfo.relativeBundlePath else { return nil }
+        let scheme = UserDefaults.lcAppUrlScheme() ?? "livecontainer"
+        if let folderName = app.uiSelectedContainer?.folderName {
+            return "\(scheme)://livecontainer-launch?bundle-name=\(relativeBundlePath)&container-folder-name=\(folderName)"
+        }
+        return "\(scheme)://livecontainer-launch?bundle-name=\(relativeBundlePath)"
+    }
+
+    private func addToHomeScreenProfile() {
+        let style: GeneratedIconStyle = colorScheme == .dark ? .Dark : .Light
+        do {
+            guard let profile = app.appInfo.generateWebClipConfig(
+                withContainerId: app.uiSelectedContainer?.folderName,
+                iconStyle: style
+            ) else {
+                throw CocoaError(.propertyListWriteInvalid)
+            }
+            let data = try PropertyListSerialization.data(fromPropertyList: profile, format: .xml, options: 0)
+            guard let url = URL(string: "data:application/x-apple-aspen-config;base64,\(data.base64EncodedString())") else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            profileURL = url
+            showingProfile = true
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func copyLaunchLink() {
+        guard let link = launchURLString else { return }
+        UIPasteboard.general.string = link
+        copiedLink = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            copiedLink = false
+        }
+    }
+
+    private func saveIconToFiles() {
+        let style: GeneratedIconStyle = colorScheme == .dark ? .Dark : .Light
+        let image = app.appInfo.generateLiveContainerWrappedIcon(with: style) ?? app.appInfo.iconIsDarkIcon(colorScheme == .dark)
+        guard let data = image?.pngData() else {
+            self.error = model.tr("Nie udało się wygenerować ikony aplikacji.", "Failed to export app icon.")
+            return
+        }
+        iconDocument = ArivaPNGDocument(data: data)
+        exportingIcon = true
     }
 
     /// Te same kroki co „Odinstaluj” w liście silnika.

@@ -73,6 +73,7 @@ class SharedModel: ObservableObject {
     @Published var hiddenApps : [LCAppModel] = []
     
     @Published var pidCallback : ((NSNumber, Error?) -> Void)? = nil
+    var returnToArivaLibraryAfterInstall = false
     
     static let isPhone: Bool = {
         UIDevice.current.userInterfaceIdiom == .phone

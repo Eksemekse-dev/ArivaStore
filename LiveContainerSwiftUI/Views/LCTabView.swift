@@ -99,6 +99,7 @@ struct LCTabView: View {
                 .onAppear {
                     arivaModel.handoffToLiveContainer = { [weak sharedModel] url in
                         guard let sharedModel else { return }
+                        sharedModel.returnToArivaLibraryAfterInstall = true
                         sharedModel.selectedTab = .apps
                         sharedModel.deepLink = url
                     }

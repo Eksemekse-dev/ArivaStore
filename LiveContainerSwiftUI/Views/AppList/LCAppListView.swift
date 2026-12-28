@@ -288,9 +288,11 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         .navigationViewStyle(StackNavigationViewStyle())
         .alert("lc.common.error".loc, isPresented: $errorShow){
             Button("lc.common.ok".loc, action: {
+                returnToArivaLibraryIfNeeded()
             })
             Button("lc.common.copy".loc, action: {
                 copyError()
+                returnToArivaLibraryIfNeeded()
             })
         } message: {
             Text(errorInfo)
@@ -723,10 +725,15 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         if let appToReplace {
             LCAppModel.copy(fromApp: appToReplace, toAppInfo: finalNewApp)
         } else {
-            // enable SDK version spoof by defalut
+            // enable SDK version spoof by default; keep Launch with JIT / Auto-JIT off by default
             finalNewApp.spoofSDKVersion = true
+            if !finalNewApp.is32bit {
+                finalNewApp.isJITNeeded = false
+            }
+            UserDefaults.standard.set(false, forKey: "arivaAutoJIT." + appRelativePath)
         }
         finalNewApp.installationDate = Date.now
+        finalNewApp.save()
         
         DispatchQueue.main.async {
             if let appToReplace {
@@ -853,6 +860,11 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         self.installprogressVisible = true
         defer {
             self.installprogressVisible = false
+            DispatchQueue.main.async {
+                if !self.errorShow {
+                    self.returnToArivaLibraryIfNeeded()
+                }
+            }
         }
         
         if installUrl.isFileURL {
@@ -1159,6 +1171,13 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     
     func copyError() {
         UIPasteboard.general.string = errorInfo
+    }
+
+    private func returnToArivaLibraryIfNeeded() {
+        if sharedModel.returnToArivaLibraryAfterInstall {
+            sharedModel.returnToArivaLibraryAfterInstall = false
+            sharedModel.selectedTab = .install
+        }
     }
     
     func handleURL(url : URL) {
