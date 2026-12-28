@@ -76,7 +76,11 @@ extension View {
                                                 @ViewBuilder fallback: (Self) -> Fallback) -> some View {
         #if compiler(>=6.2)
         if #available(iOS 26.0, *), liquid {
-            self.glassEffect(.regular.tint(tint).interactive(), in: shape)
+            if let tint {
+                self.glassEffect(.regular.tint(tint).interactive(), in: shape)
+            } else {
+                self.glassEffect(.regular.interactive(), in: shape)
+            }
         } else {
             fallback(self)
         }
@@ -272,10 +276,12 @@ struct ArivaTabBar: View {
             }
             .foregroundColor(selected ? model.accentColor : .arivaMuted)
             .frame(maxWidth: .infinity, minHeight: 52)
-            .background {
-                if selected {
-                    Capsule().fill(Color.white.opacity(scheme == .dark ? 0.12 : 0.95))
-                        .shadow(color: model.accentColor.opacity(0.18), radius: 8, y: 3)
+            .arivaSurface(Capsule(), liquid: model.liquidGlass && selected, tint: nil) { label in
+                label.background {
+                    if selected {
+                        Capsule().fill(Color.white.opacity(scheme == .dark ? 0.12 : 0.95))
+                            .shadow(color: model.accentColor.opacity(0.18), radius: 8, y: 3)
+                    }
                 }
             }
             .contentShape(Capsule())

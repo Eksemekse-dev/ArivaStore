@@ -59,6 +59,8 @@ struct ArivaOnboardingView: View {
         let primary = icons?["CFBundlePrimaryIcon"] as? [String: Any]
         let name = (primary?["CFBundleIconFiles"] as? [String])?.last
         return name.flatMap { UIImage(named: $0) }
+            ?? UIImage(named: "AppIcon60x60")
+            ?? UIImage(named: "DefaultIcon")
     }
 
     private var header: some View {
@@ -68,6 +70,7 @@ struct ArivaOnboardingView: View {
                     .resizable()
                     .frame(width: 96, height: 96)
                     .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .shadow(color: model.accentColor.opacity(0.25), radius: 14, y: 6)
             }
             Text("ArivaStore").font(.system(size: 34, weight: .bold)).foregroundColor(.arivaInk)
             Text(model.tr("Konfiguracja wstępna", "Initial setup")).font(.system(size: 16)).foregroundColor(.arivaMuted)

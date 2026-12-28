@@ -143,6 +143,7 @@ final class ArivaPairing: ObservableObject {
            let txt = event["txt"] as? [String: String] {
             relay.publish(service: service, txt: txt, port: port) { message in
                 Task { @MainActor in
+                    guard self.isBusy else { return }
                     self.phase = .failed(message)
                     ArivaCore.cancelPairing()
                 }
