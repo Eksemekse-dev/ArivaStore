@@ -22,6 +22,10 @@
     if (self.view.window) {
         return self.view.window;
     }
+    UIWindow *mainWindow = [MultitaskDockManager.shared keyWindow];
+    if (mainWindow) {
+        return mainWindow;
+    }
     UIWindowScene *scene = (UIWindowScene *)UIApplication.sharedApplication.connectedScenes.anyObject;
     return scene.keyWindow;
 }
@@ -32,9 +36,15 @@
 
 - (instancetype)initWindowName:(NSString*)windowName bundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID rootVC:(UIViewController*)rootVC hideChrome:(BOOL)hideChrome {
     self = [super initWithNibName:nil bundle:nil];
-    self.view = [[UIStackView alloc] initWithFrame:self.view.frame];
-    [MultitaskDockManager.shared.windowHostingView addSubview:self.view];
-    [rootVC addChildViewController:self];
+    VirtualWindowsHostView *hostView = [MultitaskDockManager.shared ensureWindowHostingViewAttached];
+    self.view = [[UIStackView alloc] initWithFrame:hostView.bounds];
+    self.view.hidden = NO;
+    self.view.alpha = 1.0;
+    [hostView addSubview:self.view];
+    [hostView bringSubviewToFront:self.view];
+    if (rootVC) {
+        [rootVC addChildViewController:self];
+    }
     
     _dataUUID = dataUUID;
     _scaleRatio = 1.0;
@@ -120,7 +130,7 @@
     
     UIWindow *targetWindow = [self targetWindow];
     if (_hideMultitaskChrome) {
-        CGRect baseFrame = targetWindow ? targetWindow.frame : self.view.superview.bounds;
+        CGRect baseFrame = targetWindow ? targetWindow.bounds : self.view.superview.bounds;
         self.view.frame = baseFrame;
         CGRect maxFrame = UIEdgeInsetsInsetRect(baseFrame, targetWindow ? targetWindow.safeAreaInsets : UIEdgeInsetsZero);
         frame.origin.x /= MAX(1.0, maxFrame.size.width);
@@ -422,6 +432,15 @@
             }
         } else {
             self.pid = vc.pid;
+            if (self.hideMultitaskChrome) {
+                VirtualWindowsHostView *hostView = [MultitaskDockManager.shared ensureWindowHostingViewAttached];
+                if (self.view.superview != hostView) {
+                    [hostView addSubview:self.view];
+                }
+                self.view.hidden = NO;
+                self.view.alpha = 1.0;
+                [hostView bringSubviewToFront:self.view];
+            }
             [self updateOriginalFrame];
             if (handler) {
                 handler(@(self.pid), nil);
@@ -431,6 +450,15 @@
 }
 
 - (void)appSceneVCWillActivateScene:(AppSceneViewController *)vc {
+    if (self.hideMultitaskChrome) {
+        VirtualWindowsHostView *hostView = [MultitaskDockManager.shared ensureWindowHostingViewAttached];
+        if (self.view.superview != hostView) {
+            [hostView addSubview:self.view];
+        }
+        self.view.hidden = NO;
+        self.view.alpha = 1.0;
+        [hostView bringSubviewToFront:self.view];
+    }
     // Set up initial settings such as frame, safe area, etc
     [self appSceneVC:vc didUpdateFromSettings:vc.presenter.scene.settings.mutableCopy transitionContext:nil lifecycleActionType:0];
 }
@@ -658,7 +686,7 @@
 
 - (void)updateMaximizedFrameWithSettings:(UIMutableApplicationSceneSettings *)settings {
     UIWindow *targetWindow = [self targetWindow];
-    CGRect baseFrame = targetWindow ? targetWindow.frame : self.view.superview.bounds;
+    CGRect baseFrame = targetWindow ? targetWindow.bounds : self.view.superview.bounds;
     CGRect maxFrame = UIEdgeInsetsInsetRect(baseFrame, [self updateMaximizedSafeAreaWithSettings:settings]);
     self.view.frame = maxFrame;
 }

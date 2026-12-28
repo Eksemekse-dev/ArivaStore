@@ -389,8 +389,9 @@ class LCAppModel: ObservableObject, Hashable {
                         }
                         if arivaJIT {
                             // Skrypt wybrany w zakładce JIT, potem przypisany do aplikacji, potem domyślny.
+                            let perAppScriptName = UserDefaults.standard.string(forKey: "arivaScript." + (self.appInfo.relativeBundlePath ?? ""))
                             let assigned = self.jitLaunchScriptJs.flatMap { $0.isEmpty ? nil : ArivaJITScript.base64($0) }
-                            let script = arivaScript ?? assigned ?? ArivaJITScript.selected
+                            let script = arivaScript ?? perAppScriptName.map { ArivaJITScript.named($0) } ?? assigned ?? ArivaJITScript.selected
                             let name = self.appInfo.displayName() ?? arivaTr("aplikacja", "app")
                             let icon = self.appInfo.iconIsDarkIcon(false)
                             Task { @MainActor in

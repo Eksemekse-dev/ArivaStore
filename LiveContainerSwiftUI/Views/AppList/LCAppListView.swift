@@ -1048,6 +1048,11 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
 
         do {
             try await appFound.runApp(multitask: nil, containerFolderName: container, urlStr: urlStr, forceJIT: forceJIT)
+            await MainActor.run {
+                if #available(iOS 16.0, *), !jitAlert.show, !sharedModel.isJITModalOpen, sharedModel.selectedTab == .apps {
+                    sharedModel.selectedTab = .install
+                }
+            }
         } catch {
             errorInfo = error.localizedDescription
             errorShow = true

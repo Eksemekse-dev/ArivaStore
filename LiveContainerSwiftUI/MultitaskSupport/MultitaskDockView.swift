@@ -269,8 +269,36 @@ class AppInfoProvider {
         return calculateIconSize(for: dockWidth)
     }
 
-    public var keyWindow: UIWindow? {
-        (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.windows.first
+    @objc public var keyWindow: UIWindow? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let preferredScene = scenes.first(where: { $0.activationState == .foregroundActive })
+            ?? scenes.first(where: { $0.activationState == .foregroundInactive })
+            ?? scenes.first
+        guard let scene = preferredScene else { return nil }
+        return scene.windows.first(where: { $0.isKeyWindow && $0.windowLevel == .normal })
+            ?? scene.windows.first(where: { $0.windowLevel == .normal && !$0.isHidden })
+            ?? scene.windows.first(where: { $0.isKeyWindow })
+            ?? scene.windows.first
+    }
+
+    @discardableResult
+    @objc public func ensureWindowHostingViewAttached() -> VirtualWindowsHostView {
+        guard let window = self.keyWindow,
+              let rootView = window.rootViewController?.view else {
+            return self.windowHostingView
+        }
+        if self.windowHostingView.superview !== rootView {
+            self.windowHostingView.removeFromSuperview()
+            self.windowHostingView.frame = rootView.bounds
+            self.windowHostingView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            rootView.addSubview(self.windowHostingView)
+        } else if self.windowHostingView.frame != rootView.bounds {
+            self.windowHostingView.frame = rootView.bounds
+        }
+        self.windowHostingView.isHidden = false
+        self.windowHostingView.alpha = 1.0
+        rootView.bringSubviewToFront(self.windowHostingView)
+        return self.windowHostingView
     }
 
     public var safeAreaInsets: UIEdgeInsets {
@@ -286,7 +314,7 @@ class AppInfoProvider {
     
     override init() {
         super.init()
-        keyWindow!.rootViewController!.view.subviews.first!.addSubview(self.windowHostingView)
+        ensureWindowHostingViewAttached()
         setupDockView()
         NotificationCenter.default.addObserver(
             self,
@@ -693,6 +721,7 @@ class AppInfoProvider {
     }
 
     private func bringViewToFront(_ view: UIView, in window: UIWindow) {
+        ensureWindowHostingViewAttached()
         if let superview = view.superview {
             superview.bringSubviewToFront(view)
         }

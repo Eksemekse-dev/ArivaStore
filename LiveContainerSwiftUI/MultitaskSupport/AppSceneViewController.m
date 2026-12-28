@@ -143,7 +143,7 @@
             }
             [strongSelf.delegate appSceneVC:strongSelf didInitializeWithError:nil];
             dispatch_async(dispatch_get_main_queue(), ^{
-                [strongSelf setUpAppPresenterWithRetriesLeft:2];
+                [strongSelf setUpAppPresenterWithRetriesLeft:10];
             });
         } else if (retriesLeft > 0 && !strongSelf.isAppTerminationCleanUpCalled) {
             // Recreate NSExtension and retry to handle orphaned LiveProcess shutting down after an abrupt quit.
@@ -296,7 +296,8 @@
     self.contentView.layer.anchorPoint = CGPointMake(0, 0);
     self.contentView.layer.position = CGPointMake(0, 0);
     
-    [self.view.window.windowScene _registerSettingsDiffActionArray:@[self] forKey:self.sceneID];
+    UIWindowScene *hostScene = self.view.window.windowScene ?: [MultitaskDockManager.shared keyWindow].windowScene;
+    [hostScene _registerSettingsDiffActionArray:@[self] forKey:self.sceneID];
 }
 
 - (void)terminate {

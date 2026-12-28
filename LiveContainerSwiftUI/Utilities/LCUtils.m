@@ -86,17 +86,47 @@
             }
         }
         
-        UIViewController *rootVC = ((UIWindowScene *)UIApplication.sharedApplication.connectedScenes.anyObject).keyWindow.rootViewController;
-        DecoratedAppSceneViewController *launcherView = [[DecoratedAppSceneViewController alloc] initWindowName:displayName bundleId:bundleId dataUUID:dataUUID rootVC:rootVC hideChrome:hideChrome];
-        // Wire PID callback
-        launcherView.pidAvailableHandler = completionHandler;
-        if (hideChrome) {
-            launcherView.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        } else {
-            launcherView.view.autoresizingMask = UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleBottomMargin;
+        [self presentMultitaskGuestApp:displayName bundleId:bundleId dataUUID:dataUUID hideChrome:hideChrome retriesLeft:15 completionHandler:completionHandler];
+    });
+}
+
++ (void)presentMultitaskGuestApp:(NSString *)displayName
+                        bundleId:(NSString *)bundleId
+                        dataUUID:(NSString *)dataUUID
+                      hideChrome:(BOOL)hideChrome
+                     retriesLeft:(NSInteger)retriesLeft
+               completionHandler:(void (^)(NSNumber *pid, NSError *error))completionHandler {
+    UIWindow *mainWindow = nil;
+    if (@available(iOS 16.0, *)) {
+        mainWindow = [MultitaskDockManager.shared keyWindow];
+    }
+    if (!mainWindow) {
+        mainWindow = ((UIWindowScene *)UIApplication.sharedApplication.connectedScenes.anyObject).keyWindow;
+    }
+    UIViewController *rootVC = mainWindow.rootViewController;
+    if (!rootVC && retriesLeft > 0) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(100 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+            [self presentMultitaskGuestApp:displayName bundleId:bundleId dataUUID:dataUUID hideChrome:hideChrome retriesLeft:retriesLeft - 1 completionHandler:completionHandler];
+        });
+        return;
+    }
+    DecoratedAppSceneViewController *launcherView = [[DecoratedAppSceneViewController alloc] initWindowName:displayName bundleId:bundleId dataUUID:dataUUID rootVC:rootVC hideChrome:hideChrome];
+    // Wire PID callback
+    launcherView.pidAvailableHandler = completionHandler;
+    launcherView.view.hidden = NO;
+    launcherView.view.alpha = 1.0;
+    if (hideChrome) {
+        if (mainWindow) {
+            launcherView.view.frame = mainWindow.bounds;
+        }
+        launcherView.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    } else {
+        launcherView.view.autoresizingMask = UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleBottomMargin;
+        if (rootVC) {
             launcherView.view.center = rootVC.view.center;
         }
-    });
+    }
+    [launcherView.view.superview bringSubviewToFront:launcherView.view];
 }
 
 #pragma mark Code signing
