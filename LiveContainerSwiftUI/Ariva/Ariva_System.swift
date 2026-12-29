@@ -96,7 +96,13 @@ func arivaOwnCertificateSerials() -> Set<String> {
 @objc(ArivaLaunchLog) final class ArivaLaunchLog: NSObject {
     private static let key = "arivaLaunchLog"
 
+    private static var startNoted = false
+
     @objc static func add(_ line: String) {
+        if !startNoted {
+            startNoted = true
+            add("--- ArivaStore new process pid=\(getpid()) ---")
+        }
         let time = Date().formatted(date: .omitted, time: .standard)
         let lines = (UserDefaults.standard.stringArray(forKey: key) ?? []) + ["\(time) \(line)"]
         UserDefaults.standard.set(Array(lines.suffix(80)), forKey: key)

@@ -383,6 +383,14 @@ class LCAppModel: ObservableObject, Hashable {
 #endif
         if jitNeeded {
             if multitask, #available(iOS 17.4, *) {
+                // Po zamknięciu ArivaStore stary proces aplikacji może żyć dalej i blokować jej dane.
+                let pidKey = "arivaGuestPid." + (currentDataFolder ?? "")
+                let oldPid = pid_t(UserDefaults.standard.integer(forKey: pidKey))
+                if oldPid > 0, oldPid != getpid(), getpgid(oldPid) > 0 {
+                    let result = kill(oldPid, SIGKILL)
+                    ArivaLaunchLog.add("old guest pid=\(oldPid) still alive, kill=\(result) errno=\(result == 0 ? 0 : errno)")
+                    try? await Task.sleep(nanoseconds: 700_000_000)
+                }
                 try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                     LCUtils.launchMultitaskGuestApp(appInfo.displayName(), hideChrome: hideChrome) { pidNumber, error in
                         if let error {
@@ -393,6 +401,7 @@ class LCAppModel: ObservableObject, Hashable {
                             continuation.resume(throwing: "Failed to obtain PID from LiveProcess")
                             return
                         }
+                        UserDefaults.standard.set(pidNumber.intValue, forKey: pidKey)
                         ArivaLaunchLog.add("new process pid=\(pidNumber) arivaJIT=\(arivaJIT) fullscreen=\(hideChrome)")
                         if arivaJIT {
                             // Skrypt wybrany w zakładce JIT, potem przypisany do aplikacji, potem domyślny.

@@ -57,6 +57,18 @@ int LiveProcessMain(int argc, char *argv[]) {
         return payloadEntry(argc, argv, _envp, _apple);
     }
     
+    // Gdy ArivaStore zniknie, ten proces też ma się zakończyć, zamiast trzymać dane aplikacji.
+    pid_t hostPID = (pid_t)xpc_dictionary_get_int64(launch_copy_extension_properties_for_pid(getpid()), "XPCExtensionHostPID");
+    if(hostPID > 0) {
+        static dispatch_source_t hostWatch;
+        hostWatch = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
+        dispatch_source_set_timer(hostWatch, DISPATCH_TIME_NOW, NSEC_PER_SEC, NSEC_PER_SEC / 5);
+        dispatch_source_set_event_handler(hostWatch, ^{
+            if(getpgid(hostPID) < 0 && errno == ESRCH) exit(0);
+        });
+        dispatch_resume(hostWatch);
+    }
+
     NSLog(@"Retrieved app info: %@", appInfo);
     // Set LiveContainer's home path
     setenv("LP_HOME_PATH", getenv("HOME"), 1);
