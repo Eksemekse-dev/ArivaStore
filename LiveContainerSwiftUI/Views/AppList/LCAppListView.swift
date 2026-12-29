@@ -211,7 +211,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 }
             }
             
-            .navigationTitle("Silnik aplikacji")
+            .navigationTitle(arivaTr("Silnik aplikacji", "App engine"))
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     if sharedModel.multiLCStatus != 2 {
@@ -1045,6 +1045,16 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             errorShow = true
             return
         }
+
+        // Lista silnika jest tu tylko przystankiem dla linku. Gdyby start się przeciągał albo zawiesił,
+        // i tak wracamy do Biblioteki (chyba że czeka okno JIT, które wisi na tym widoku).
+        let leaveEngineList = Task { @MainActor in
+            try await Task.sleep(nanoseconds: 2_000_000_000)
+            if #available(iOS 16.0, *), !jitAlert.show, !sharedModel.isJITModalOpen, sharedModel.selectedTab == .apps {
+                sharedModel.selectedTab = .install
+            }
+        }
+        defer { leaveEngineList.cancel() }
 
         do {
             try await appFound.runApp(multitask: nil, containerFolderName: container, urlStr: urlStr, forceJIT: forceJIT)

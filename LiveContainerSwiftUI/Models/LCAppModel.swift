@@ -224,6 +224,10 @@ class LCAppModel: ObservableObject, Hashable {
     // You should let LCAppModel.runApp to decide whether to run in multitask mode, but you may override the multitask parameter if necessary
     func runApp(multitask: Bool? = nil, containerFolderName : String? = nil, bundleIdOverride : String? = nil, urlStr : String? = nil, forceJIT: Bool? = nil, arivaScript: ArivaJITScript? = nil, chromelessFullscreen: Bool? = nil) async throws{
         if isAppRunning {
+            // Poprzedni start jeszcze „trwa”: zamiast nic nie robić, pokaż okno tej aplikacji, jeśli istnieje.
+            if let folder = containerFolderName ?? uiSelectedContainer?.folderName {
+                _ = await bringExistingMultitaskWindowIfNeeded(dataUUID: folder, urlScheme: urlStr)
+            }
             return
         }
         
