@@ -97,6 +97,19 @@ func arivaOwnCertificateSerials() -> Set<String> {
     private static let key = "arivaLaunchLog"
 
     private static var startNoted = false
+    static let started = Date()
+
+    /// Przy starcie „na zimno” okno i scena nie są jeszcze gotowe, a uruchomiona wtedy aplikacja z JIT pada.
+    @MainActor static func waitUntilReady() async {
+        for _ in 0..<50 where UIApplication.shared.applicationState != .active {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        let remaining = 2 - Date().timeIntervalSince(started)
+        if remaining > 0 {
+            add("cold start: waiting \(String(format: "%.1f", remaining))s")
+            try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
+        }
+    }
 
     @objc static func add(_ line: String) {
         if !startNoted {

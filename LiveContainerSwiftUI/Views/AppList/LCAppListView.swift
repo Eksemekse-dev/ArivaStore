@@ -1056,6 +1056,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         }
         defer { leaveEngineList.cancel() }
 
+        await ArivaLaunchLog.waitUntilReady()
         ArivaLaunchLog.add("start \(bundleId) multitasking=\(MultitaskManager.isMultitasking())")
         defer { ArivaLaunchLog.add("end \(bundleId) tab=\(sharedModel.selectedTab) jitAlert=\(jitAlert.show) jitModal=\(sharedModel.isJITModalOpen)") }
 

@@ -157,6 +157,7 @@ struct LCTabView: View {
             }
         }
         .task {
+            _ = ArivaLaunchLog.started
             // Start w Sklepie, chyba że aplikację otworzył link lub plik.
             if #available(iOS 16.0, *), sharedModel.selectedTab == .apps, sharedModel.deepLink == nil {
                 sharedModel.selectedTab = .ariva
@@ -181,6 +182,7 @@ struct LCTabView: View {
     }
     
     func dispatchURL(url: URL) {
+        _ = ArivaLaunchLog.started
         ArivaLaunchLog.add("link: \(url.host ?? "file") \(url.query ?? "")")
         repeat {
             if url.isFileURL {
