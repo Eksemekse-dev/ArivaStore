@@ -181,6 +181,7 @@ struct LCTabView: View {
     }
     
     func dispatchURL(url: URL) {
+        ArivaLaunchLog.add("link: \(url.host ?? "file") \(url.query ?? "")")
         repeat {
             if url.isFileURL {
                 sharedModel.selectedTab = .apps

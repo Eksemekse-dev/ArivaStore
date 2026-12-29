@@ -224,6 +224,7 @@ class LCAppModel: ObservableObject, Hashable {
     // You should let LCAppModel.runApp to decide whether to run in multitask mode, but you may override the multitask parameter if necessary
     func runApp(multitask: Bool? = nil, containerFolderName : String? = nil, bundleIdOverride : String? = nil, urlStr : String? = nil, forceJIT: Bool? = nil, arivaScript: ArivaJITScript? = nil, chromelessFullscreen: Bool? = nil) async throws{
         if isAppRunning {
+            ArivaLaunchLog.add("previous start still pending")
             // Poprzedni start jeszcze „trwa”: zamiast nic nie robić, pokaż okno tej aplikacji, jeśli istnieje.
             if let folder = containerFolderName ?? uiSelectedContainer?.folderName {
                 _ = await bringExistingMultitaskWindowIfNeeded(dataUUID: folder, urlScheme: urlStr)
@@ -273,6 +274,7 @@ class LCAppModel: ObservableObject, Hashable {
         if MultitaskManager.isMultitasking() || multitask,
            let currentDataFolder {
             if await bringExistingMultitaskWindowIfNeeded(dataUUID: currentDataFolder, urlScheme: urlStr, hideChrome: hideChrome) {
+                ArivaLaunchLog.add("showed existing window")
                 return
             }
             
@@ -391,6 +393,7 @@ class LCAppModel: ObservableObject, Hashable {
                             continuation.resume(throwing: "Failed to obtain PID from LiveProcess")
                             return
                         }
+                        ArivaLaunchLog.add("new process pid=\(pidNumber) arivaJIT=\(arivaJIT) fullscreen=\(hideChrome)")
                         if arivaJIT {
                             // Skrypt wybrany w zakładce JIT, potem przypisany do aplikacji, potem domyślny.
                             let perAppScriptName = UserDefaults.standard.string(forKey: "arivaScript." + (self.appInfo.relativeBundlePath ?? ""))

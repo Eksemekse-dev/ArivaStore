@@ -373,6 +373,7 @@
 - (void)appSceneVCAppDidExit:(AppSceneViewController*)vc {
     BOOL skipTerminationScreen = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCSkipTerminatedScreen"];
     BOOL isManual = _isAppTerminationRequested;
+    [ArivaLaunchLog add:[NSString stringWithFormat:@"app exited pid=%d closedByUser=%d", self.pid, isManual]];
     if(isManual || skipTerminationScreen || self.hideMultitaskChrome) {
         
         MultitaskDockManager *dock = [MultitaskDockManager shared];

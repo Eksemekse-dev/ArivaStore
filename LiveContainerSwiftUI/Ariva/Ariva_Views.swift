@@ -1177,6 +1177,13 @@ struct ArivaSettingsView: View {
             .autocorrectionDisabled()
             .arivaField()
             Button {
+                UIPasteboard.general.string = ArivaLaunchLog.text
+                model.message = model.tr("Skopiowano dziennik uruchomień.", "Launch log copied.")
+            } label: {
+                Label(model.tr("Kopiuj dziennik uruchomień", "Copy launch log"), systemImage: "doc.on.doc")
+            }
+            .buttonStyle(ArivaPillStyle(wide: true))
+            Button {
                 model.resetAnisetteState()
             } label: {
                 Label(model.tr("Resetuj stan Anisette", "Reset Anisette state"), systemImage: "arrow.counterclockwise")

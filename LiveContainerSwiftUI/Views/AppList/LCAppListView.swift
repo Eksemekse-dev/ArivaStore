@@ -1056,6 +1056,9 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         }
         defer { leaveEngineList.cancel() }
 
+        ArivaLaunchLog.add("start \(bundleId) multitasking=\(MultitaskManager.isMultitasking())")
+        defer { ArivaLaunchLog.add("end \(bundleId) tab=\(sharedModel.selectedTab) jitAlert=\(jitAlert.show) jitModal=\(sharedModel.isJITModalOpen)") }
+
         do {
             try await appFound.runApp(multitask: nil, containerFolderName: container, urlStr: urlStr, forceJIT: forceJIT)
             await MainActor.run {
@@ -1064,6 +1067,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 }
             }
         } catch {
+            ArivaLaunchLog.add("error: \(error.localizedDescription)")
             errorInfo = error.localizedDescription
             errorShow = true
         }

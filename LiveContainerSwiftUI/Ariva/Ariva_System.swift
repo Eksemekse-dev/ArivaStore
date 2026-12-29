@@ -91,3 +91,18 @@ func arivaOwnCertificateSerials() -> Set<String> {
         return arivaNormalizedSerial(serial.map { String(format: "%02X", $0) }.joined())
     })
 }
+
+/// Krótki dziennik startów aplikacji (przetrwa restart), do diagnozy problemów z linkami.
+@objc(ArivaLaunchLog) final class ArivaLaunchLog: NSObject {
+    private static let key = "arivaLaunchLog"
+
+    @objc static func add(_ line: String) {
+        let time = Date().formatted(date: .omitted, time: .standard)
+        let lines = (UserDefaults.standard.stringArray(forKey: key) ?? []) + ["\(time) \(line)"]
+        UserDefaults.standard.set(Array(lines.suffix(80)), forKey: key)
+    }
+
+    static var text: String {
+        (UserDefaults.standard.stringArray(forKey: key) ?? []).joined(separator: "\n")
+    }
+}
