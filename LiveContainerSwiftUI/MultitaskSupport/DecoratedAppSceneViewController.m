@@ -45,6 +45,7 @@
     if (rootVC) {
         [rootVC addChildViewController:self];
     }
+    [ArivaLaunchLog add:[NSString stringWithFormat:@"decorated init name=%@ bundle=%@ dataUUID=%@ hideChrome=%d rootVC=%d hostSuper=%d hostFrame=%@", windowName, bundleId, dataUUID, hideChrome, rootVC != nil, hostView.superview != nil, NSStringFromCGRect(hostView.frame)]];
     
     _dataUUID = dataUUID;
     _scaleRatio = 1.0;
@@ -373,7 +374,7 @@
 - (void)appSceneVCAppDidExit:(AppSceneViewController*)vc {
     BOOL skipTerminationScreen = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCSkipTerminatedScreen"];
     BOOL isManual = _isAppTerminationRequested;
-    [ArivaLaunchLog add:[NSString stringWithFormat:@"app exited pid=%d closedByUser=%d", self.pid, isManual]];
+    [ArivaLaunchLog add:[NSString stringWithFormat:@"app exited pid=%d closedByUser=%d reason=%@ hideChrome=%d skipTerm=%d appState=%@ running=%d", self.pid, isManual, vc.terminationReason ?: @"unknown", self.hideMultitaskChrome, skipTerminationScreen, [ArivaLaunchLog appStateName:UIApplication.sharedApplication.applicationState], vc.isAppRunning]];
     if(isManual || skipTerminationScreen || self.hideMultitaskChrome) {
         
         MultitaskDockManager *dock = [MultitaskDockManager shared];
@@ -412,6 +413,7 @@
         void (^handler)(NSNumber *, NSError *) = self.pidAvailableHandler;
         self.pidAvailableHandler = nil;
         if(error) {
+            [ArivaLaunchLog addError:@"decorated didInitializeWithError" error:error];
             if (handler) {
                 handler(nil, error);
             }
@@ -422,10 +424,12 @@
                 while (presenter.presentedViewController) {
                     presenter = presenter.presentedViewController;
                 }
-                UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"lc.common.error".loc message:error.localizedDescription preferredStyle:UIAlertControllerStyleAlert];
+                NSString *formatted = [ArivaLaunchLog formatError:error];
+                NSString *alertMsg = [NSString stringWithFormat:@"%@\n\n%@", error.localizedDescription, formatted];
+                UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"lc.common.error".loc message:alertMsg preferredStyle:UIAlertControllerStyleAlert];
                 [alert addAction:[UIAlertAction actionWithTitle:@"lc.common.ok".loc style:UIAlertActionStyleCancel handler:nil]];
-                [alert addAction:[UIAlertAction actionWithTitle:@"lc.common.copy".loc style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull action) {
-                    UIPasteboard.generalPasteboard.string = error.localizedDescription;
+                [alert addAction:[UIAlertAction actionWithTitle:@"Copy full log" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull action) {
+                    UIPasteboard.generalPasteboard.string = [NSString stringWithFormat:@"%@\n\n%@", formatted, ArivaLaunchLog.text];
                 }]];
                 if (presenter) {
                     [presenter presentViewController:alert animated:YES completion:nil];
@@ -442,6 +446,7 @@
                 self.view.alpha = 1.0;
                 [hostView bringSubviewToFront:self.view];
             }
+            [ArivaLaunchLog add:[NSString stringWithFormat:@"decorated initialized ok pid=%d frame=%@ super=%d window=%d hidden=%d alpha=%.1f", vc.pid, NSStringFromCGRect(self.view.frame), self.view.superview != nil, self.view.window != nil, self.view.hidden, self.view.alpha]];
             [self updateOriginalFrame];
             if (handler) {
                 handler(@(self.pid), nil);
@@ -460,6 +465,7 @@
         self.view.alpha = 1.0;
         [hostView bringSubviewToFront:self.view];
     }
+    [ArivaLaunchLog add:[NSString stringWithFormat:@"decorated willActivateScene pid=%d frame=%@ window=%d hidden=%d", vc.pid, NSStringFromCGRect(self.view.frame), self.view.window != nil, self.view.hidden]];
     // Set up initial settings such as frame, safe area, etc
     [self appSceneVC:vc didUpdateFromSettings:vc.presenter.scene.settings.mutableCopy transitionContext:nil lifecycleActionType:0];
 }

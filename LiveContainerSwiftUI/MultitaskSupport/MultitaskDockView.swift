@@ -285,6 +285,7 @@ class AppInfoProvider {
     @objc public func ensureWindowHostingViewAttached() -> VirtualWindowsHostView {
         guard let window = self.keyWindow,
               let rootView = window.rootViewController?.view else {
+            ArivaLaunchLog.add("ensureWindowHostingViewAttached: missing window=\(self.keyWindow != nil) rootView=false")
             return self.windowHostingView
         }
         if self.windowHostingView.superview !== rootView {
@@ -292,6 +293,7 @@ class AppInfoProvider {
             self.windowHostingView.frame = rootView.bounds
             self.windowHostingView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             rootView.addSubview(self.windowHostingView)
+            ArivaLaunchLog.add("windowHostingView attached to rootView bounds=\(rootView.bounds)")
         } else if self.windowHostingView.frame != rootView.bounds {
             self.windowHostingView.frame = rootView.bounds
         }

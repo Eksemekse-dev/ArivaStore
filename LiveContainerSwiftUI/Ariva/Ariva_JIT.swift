@@ -328,14 +328,26 @@ private struct ArivaJITOverlayView: View {
             }
 
             if failedMessage != nil {
-                Button {
-                    sessions.dismissOverlay()
-                } label: {
-                    Text(arivaTr("Zamknij", "Close"))
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(.white)
-                        .frame(maxWidth: .infinity, minHeight: 46)
-                        .background(tint.opacity(0.9), in: Capsule())
+                VStack(spacing: 10) {
+                    Button {
+                        UIPasteboard.general.string = ArivaLaunchLog.text
+                    } label: {
+                        Label(arivaTr("Kopiuj pełny log", "Copy full log"), systemImage: "doc.on.doc")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(.white.opacity(0.95))
+                            .frame(maxWidth: .infinity, minHeight: 42)
+                            .background(Color.white.opacity(0.16), in: Capsule())
+                            .overlay { Capsule().strokeBorder(Color.white.opacity(0.24), lineWidth: 1) }
+                    }
+                    Button {
+                        sessions.dismissOverlay()
+                    } label: {
+                        Text(arivaTr("Zamknij", "Close"))
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(.white)
+                            .frame(maxWidth: .infinity, minHeight: 46)
+                            .background(tint.opacity(0.9), in: Capsule())
+                    }
                 }
                 .padding(.top, 4)
             } else if !isActive {
@@ -406,6 +418,7 @@ final class ArivaJITSessions: ObservableObject {
     private func append(_ line: String) {
         log.append(line)
         if log.count > 300 { log.removeFirst(log.count - 300) }
+        ArivaLaunchLog.add("[JIT] \(line)")
         handleOverlayLog(line)
     }
 

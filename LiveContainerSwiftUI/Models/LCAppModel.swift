@@ -258,6 +258,7 @@ class LCAppModel: ObservableObject, Hashable {
         let effectiveForceJIT = forceJIT ?? perAppAutoJIT
         // Wbudowany debugger ArivaStore: cel musi być osobnym procesem, więc zawsze okno LiveProcess.
         let arivaJIT = effectiveForceJIT != false && (arivaScript != nil || perAppAutoJIT == true || ArivaJITEngine.launchWithBuiltIn)
+        ArivaLaunchLog.add("runApp name=\(appInfo.displayName() ?? "?") bundle=\(appInfo.relativeBundlePath ?? "?") folder=\(currentDataFolder ?? "nil") classic=\(classicMode) reqMT=\(requestedMultitask) forceJIT=\(String(describing: forceJIT)) perAppAutoJIT=\(String(describing: perAppAutoJIT)) builtIn=\(ArivaJITEngine.launchWithBuiltIn) arivaJIT=\(arivaJIT)")
         var hideChrome = false
         if arivaJIT {
             try ArivaJITEngine.checkReady()
@@ -394,10 +395,12 @@ class LCAppModel: ObservableObject, Hashable {
                 try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                     LCUtils.launchMultitaskGuestApp(appInfo.displayName(), hideChrome: hideChrome) { pidNumber, error in
                         if let error {
+                            ArivaLaunchLog.addError("launchMultitaskGuestApp callback failed", error: error as NSError)
                             continuation.resume(throwing: error)
                             return
                         }
                         guard let pidNumber = pidNumber else {
+                            ArivaLaunchLog.add("launchMultitaskGuestApp callback returned nil pid without error")
                             continuation.resume(throwing: "Failed to obtain PID from LiveProcess")
                             return
                         }

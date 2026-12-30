@@ -62,7 +62,8 @@
 
 + (void)launchMultitaskGuestApp:(NSString *)displayName hideChrome:(BOOL)hideChrome completionHandler:(void (^)(NSNumber *pid, NSError *error))completionHandler {
     if(!self.liveProcessBundleIdentifier) {
-        NSError *error = [NSError errorWithDomain:displayName code:2 userInfo:@{NSLocalizedDescriptionKey: @"LiveProcess extension not found. Please reinstall LiveContainer and select Keep Extensions"}];
+        NSError *error = [NSError errorWithDomain:displayName ?: @"LiveProcess" code:2 userInfo:@{NSLocalizedDescriptionKey: @"LiveProcess extension not found. Please reinstall LiveContainer and select Keep Extensions"}];
+        [ArivaLaunchLog addError:@"launchMultitaskGuestApp missing LiveProcess" error:error];
         if (completionHandler) completionHandler(nil, error);
         return;
     }
@@ -73,6 +74,7 @@
     
     [lcUserDefaults removeObjectForKey:@"selected"];
     [lcUserDefaults removeObjectForKey:@"selectedContainer"];
+    [ArivaLaunchLog add:[NSString stringWithFormat:@"launchMultitaskGuestApp name=%@ bundle=%@ dataUUID=%@ hideChrome=%d extId=%@", displayName, bundleId ?: @"nil", dataUUID ?: @"nil", hideChrome, self.liveProcessBundleIdentifier]];
     
     dispatch_async(dispatch_get_main_queue(), ^{
         if (!hideChrome) {
@@ -105,11 +107,13 @@
     }
     UIViewController *rootVC = mainWindow.rootViewController;
     if (!rootVC && retriesLeft > 0) {
+        [ArivaLaunchLog add:[NSString stringWithFormat:@"waiting for rootVC retriesLeft=%ld window=%d appState=%@", (long)retriesLeft, mainWindow != nil, [ArivaLaunchLog appStateName:UIApplication.sharedApplication.applicationState]]];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(100 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
             [self presentMultitaskGuestApp:displayName bundleId:bundleId dataUUID:dataUUID hideChrome:hideChrome retriesLeft:retriesLeft - 1 completionHandler:completionHandler];
         });
         return;
     }
+    [ArivaLaunchLog add:[NSString stringWithFormat:@"presenting launcher rootVC=%d window=%d bounds=%@ key=%d level=%.1f appState=%@", rootVC != nil, mainWindow != nil, NSStringFromCGRect(mainWindow.bounds), mainWindow.isKeyWindow, mainWindow.windowLevel, [ArivaLaunchLog appStateName:UIApplication.sharedApplication.applicationState]]];
     DecoratedAppSceneViewController *launcherView = [[DecoratedAppSceneViewController alloc] initWindowName:displayName bundleId:bundleId dataUUID:dataUUID rootVC:rootVC hideChrome:hideChrome];
     // Wire PID callback
     launcherView.pidAvailableHandler = completionHandler;

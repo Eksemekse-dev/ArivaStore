@@ -294,6 +294,10 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 copyError()
                 returnToArivaLibraryIfNeeded()
             })
+            Button(arivaTr("Kopiuj pełny log", "Copy full log"), action: {
+                UIPasteboard.general.string = errorInfo + "\n\n" + ArivaLaunchLog.text
+                returnToArivaLibraryIfNeeded()
+            })
         } message: {
             Text(errorInfo)
         }
@@ -1067,8 +1071,8 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 }
             }
         } catch {
-            ArivaLaunchLog.add("error: \(error.localizedDescription)")
-            errorInfo = error.localizedDescription
+            ArivaLaunchLog.addError("launchAppWithBundleId \(bundleId)", error: error as NSError)
+            errorInfo = error.localizedDescription + "\n\n" + ArivaLaunchLog.formatError(error as NSError)
             errorShow = true
         }
         

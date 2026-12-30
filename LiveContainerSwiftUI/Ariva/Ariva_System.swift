@@ -92,23 +92,113 @@ func arivaOwnCertificateSerials() -> Set<String> {
     })
 }
 
-/// Krótki dziennik startów aplikacji (przetrwa restart), do diagnozy problemów z linkami.
+/// Pełny dziennik startów i błędów systemowych (przetrwa restart), do kopiowania i diagnozy.
 @objc(ArivaLaunchLog) final class ArivaLaunchLog: NSObject {
     private static let key = "arivaLaunchLog"
-
+    private static let maxLines = 400
+    private static let lock = NSLock()
     private static var startNoted = false
 
-    @objc static func add(_ line: String) {
-        if !startNoted {
-            startNoted = true
-            add("--- ArivaStore new process pid=\(getpid()) ---")
+    private static let timestampFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "HH:mm:ss.SSS"
+        return f
+    }()
+
+    private static func deviceModel() -> String {
+        var info = utsname()
+        uname(&info)
+        return withUnsafePointer(to: &info.machine) {
+            $0.withMemoryRebound(to: CChar.self, capacity: 1) { String(cString: $0) }
         }
-        let time = Date().formatted(date: .omitted, time: .standard)
-        let lines = (UserDefaults.standard.stringArray(forKey: key) ?? []) + ["\(time) \(line)"]
-        UserDefaults.standard.set(Array(lines.suffix(80)), forKey: key)
     }
 
-    static var text: String {
-        (UserDefaults.standard.stringArray(forKey: key) ?? []).joined(separator: "\n")
+    private static func appendLocked(_ line: String) {
+        let time = timestampFormatter.string(from: Date())
+        let entry = "\(time) \(line)"
+        var lines = UserDefaults.standard.stringArray(forKey: key) ?? []
+        lines.append(entry)
+        if lines.count > maxLines {
+            lines.removeFirst(lines.count - maxLines)
+        }
+        UserDefaults.standard.set(lines, forKey: key)
+    }
+
+    @objc static func add(_ line: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        if !startNoted {
+            startNoted = true
+            let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+            let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
+            let ios = UIDevice.current.systemVersion
+            appendLocked("--- ArivaStore pid=\(getpid()) v\(ver)(\(build)) iOS \(ios) \(deviceModel()) ---")
+        }
+        appendLocked(line)
+    }
+
+    @objc static func formatError(_ error: NSError?) -> String {
+        guard let error else { return "nil" }
+        var parts = ["domain=\(error.domain)", "code=\(error.code)", "desc=\(error.localizedDescription)"]
+        if let reason = error.localizedFailureReason, !reason.isEmpty {
+            parts.append("reason=\(reason)")
+        }
+        if let recovery = error.localizedRecoverySuggestion, !recovery.isEmpty {
+            parts.append("recovery=\(recovery)")
+        }
+        if let underlying = error.userInfo[NSUnderlyingErrorKey] as? NSError {
+            var uParts = ["domain=\(underlying.domain)", "code=\(underlying.code)", "desc=\(underlying.localizedDescription)"]
+            if let uReason = underlying.localizedFailureReason, !uReason.isEmpty {
+                uParts.append("reason=\(uReason)")
+            }
+            parts.append("underlying={\(uParts.joined(separator: ", "))}")
+        }
+        let skipped: Set<String> = [
+            NSLocalizedDescriptionKey,
+            NSLocalizedFailureReasonErrorKey,
+            NSLocalizedRecoverySuggestionErrorKey,
+            NSUnderlyingErrorKey,
+        ]
+        let extra = error.userInfo
+            .filter { !skipped.contains($0.key) }
+            .sorted { $0.key < $1.key }
+            .map { "\($0.key)=\($0.value)" }
+        if !extra.isEmpty {
+            parts.append("userInfo={\(extra.joined(separator: ", "))}")
+        }
+        return parts.joined(separator: " | ")
+    }
+
+    @objc static func addError(_ context: String, error: NSError?) {
+        add("ERROR \(context): \(formatError(error))")
+    }
+
+    @objc static func clear() {
+        lock.lock()
+        defer { lock.unlock() }
+        UserDefaults.standard.removeObject(forKey: key)
+        startNoted = false
+    }
+
+    @objc static var lineCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return (UserDefaults.standard.stringArray(forKey: key) ?? []).count
+    }
+
+    @objc static var text: String {
+        lock.lock()
+        defer { lock.unlock() }
+        return (UserDefaults.standard.stringArray(forKey: key) ?? []).joined(separator: "\n")
+    }
+
+    @objc static func appStateName(_ state: UIApplication.State) -> String {
+        switch state {
+        case .active: return "active"
+        case .inactive: return "inactive"
+        case .background: return "background"
+        @unknown default: return "unknown(\(state.rawValue))"
+        }
     }
 }

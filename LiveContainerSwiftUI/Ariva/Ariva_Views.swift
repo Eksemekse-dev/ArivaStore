@@ -973,6 +973,7 @@ struct ArivaSettingsView: View {
     @State private var password = ""
     @AppStorage("arivaOnboardingDone") private var onboarded = false
     @State private var showingMultitaskSettings = false
+    @State private var showingLaunchLog = false
     @AppStorage(ArivaBackground.enabledKey) private var backgroundRefresh = true
     @AppStorage("arivaBuiltInJIT") private var builtInJIT = false
     @AppStorage("arivaJITScript") private var script = "universal.js"
@@ -1002,6 +1003,10 @@ struct ArivaSettingsView: View {
                         }
                     }
             }
+        }
+        .sheet(isPresented: $showingLaunchLog) {
+            ArivaLaunchLogSheet()
+                .environmentObject(model)
         }
     }
 
@@ -1224,6 +1229,12 @@ struct ArivaSettingsView: View {
             .autocorrectionDisabled()
             .arivaField()
             Button {
+                showingLaunchLog = true
+            } label: {
+                Label(model.tr("Pokaż pełny log zdarzeń", "View full event log"), systemImage: "doc.text.magnifyingglass")
+            }
+            .buttonStyle(ArivaPillStyle(filled: true, wide: true))
+            Button {
                 UIPasteboard.general.string = ArivaLaunchLog.text
                 model.message = model.tr("Skopiowano dziennik uruchomień.", "Launch log copied.")
             } label: {
@@ -1444,5 +1455,77 @@ struct ArivaTwoFactorView: View {
             }
         }
         .interactiveDismissDisabled()
+    }
+}
+
+
+@available(iOS 16.0, *)
+private struct ArivaLaunchLogSheet: View {
+    @EnvironmentObject var model: ArivaModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var logText = ArivaLaunchLog.text
+    @State private var copied = false
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 12) {
+                ScrollView {
+                    let content = logText.isEmpty
+                        ? model.tr("Brak zapisanych zdarzeń.", "No recorded events yet.")
+                        : logText
+                    Text(content)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(.arivaInk)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                        .padding(14)
+                }
+                .background(Color.secondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .padding(.horizontal)
+
+                HStack(spacing: 10) {
+                    Button {
+                        UIPasteboard.general.string = logText
+                        copied = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copied = false }
+                    } label: {
+                        Label(copied ? model.tr("Skopiowano", "Copied") : model.tr("Kopiuj", "Copy"),
+                              systemImage: copied ? "checkmark" : "doc.on.doc")
+                    }
+                    .buttonStyle(ArivaPillStyle(filled: true, wide: true))
+                    .disabled(logText.isEmpty)
+
+                    ShareLink(item: logText) {
+                        Label(model.tr("Udostępnij", "Share"), systemImage: "square.and.arrow.up")
+                    }
+                    .buttonStyle(ArivaPillStyle(wide: true))
+                    .disabled(logText.isEmpty)
+                }
+                .padding(.horizontal)
+                .padding(.bottom, 12)
+            }
+            .padding(.top, 8)
+            .navigationTitle(model.tr("Log zdarzeń", "Event log"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button(model.tr("Wyczyść", "Clear"), role: .destructive) {
+                        ArivaLaunchLog.clear()
+                        logText = ""
+                    }
+                }
+                ToolbarItemGroup(placement: .navigationBarTrailing) {
+                    Button {
+                        logText = ArivaLaunchLog.text
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    Button(model.tr("Gotowe", "Done")) { dismiss() }
+                }
+            }
+        }
+        .onAppear {
+            logText = ArivaLaunchLog.text
+        }
     }
 }

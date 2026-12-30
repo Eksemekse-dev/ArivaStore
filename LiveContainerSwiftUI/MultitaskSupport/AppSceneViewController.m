@@ -5,6 +5,7 @@
 //  Created by s s on 2025/5/17.
 //
 #import "AppSceneViewController.h"
+#include <errno.h>
 #import "DecoratedAppSceneViewController.h"
 #import "LiveContainerSwiftUI-Swift.h"
 #import "../../LiveContainerSwiftUI/Utilities/LCUtils.h"
@@ -27,6 +28,7 @@
 @property(nonatomic) NSString *sceneID;
 @property(nonatomic) NSExtension* extension;
 @property(nonatomic, readwrite) bool isAppTerminationCleanUpCalled;
+@property(nonatomic, copy, readwrite) NSString *terminationReason;
 @end
 
 @implementation AppSceneViewController
@@ -48,8 +50,11 @@
     
     // init extension
     NSError* error = nil;
-    _extension = [NSExtension extensionWithIdentifier:LCUtils.liveProcessBundleIdentifier error:&error];
-    if(error) {
+    NSString *extId = LCUtils.liveProcessBundleIdentifier;
+    [ArivaLaunchLog add:[NSString stringWithFormat:@"scene init bundle=%@ dataUUID=%@ extId=%@ nativeWindow=%d", bundleId, dataUUID, extId ?: @"nil", self.isNativeWindow]];
+    _extension = [NSExtension extensionWithIdentifier:extId error:&error];
+    if(error || !_extension) {
+        [ArivaLaunchLog addError:@"NSExtension init failed" error:error];
         [delegate appSceneVC:self didInitializeWithError:error];
         return nil;
     }
@@ -103,12 +108,15 @@
     [_extension setRequestCancellationBlock:^(NSUUID *uuid, NSError *error) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf) {
+            [ArivaLaunchLog addError:[NSString stringWithFormat:@"extension cancelled (self released) uuid=%@", uuid.UUIDString ?: @"nil"] error:error];
             return;
         }
         if (strongSelf.identifier && uuid && ![uuid isEqual:strongSelf.identifier]) {
+            [ArivaLaunchLog add:[NSString stringWithFormat:@"extension cancelled (stale uuid=%@ != %@)", uuid.UUIDString ?: @"nil", strongSelf.identifier.UUIDString]];
             return;
         }
-        [strongSelf appTerminationCleanUp];
+        [ArivaLaunchLog addError:[NSString stringWithFormat:@"extension cancelled pid=%d uuid=%@", strongSelf.pid, uuid.UUIDString ?: @"nil"] error:error];
+        [strongSelf appTerminationCleanUpWithReason:@"extension_cancelled"];
         if (error) {
             [strongSelf.delegate appSceneVC:strongSelf didInitializeWithError:error];
         }
@@ -116,12 +124,16 @@
     [_extension setRequestInterruptionBlock:^(NSUUID *uuid) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf) {
+            [ArivaLaunchLog add:[NSString stringWithFormat:@"extension interrupted (self released) uuid=%@", uuid.UUIDString ?: @"nil"]];
             return;
         }
         if (strongSelf.identifier && uuid && ![uuid isEqual:strongSelf.identifier]) {
+            [ArivaLaunchLog add:[NSString stringWithFormat:@"extension interrupted (stale uuid=%@ != %@)", uuid.UUIDString ?: @"nil", strongSelf.identifier.UUIDString]];
             return;
         }
-        [strongSelf appTerminationCleanUp];
+        int pgid = strongSelf.pid > 0 ? getpgid(strongSelf.pid) : -1;
+        [ArivaLaunchLog add:[NSString stringWithFormat:@"extension interrupted pid=%d pgid=%d running=%d uuid=%@", strongSelf.pid, pgid, strongSelf.isAppRunning, uuid.UUIDString ?: @"nil"]];
+        [strongSelf appTerminationCleanUpWithReason:@"extension_interrupted"];
     }];
 }
 
@@ -136,8 +148,10 @@
             [MultitaskManager registerMultitaskContainerWithContainer:strongSelf.dataUUID];
             strongSelf.identifier = identifier;
             strongSelf.pid = [strongSelf.extension pidForRequestIdentifier:strongSelf.identifier];
+            [ArivaLaunchLog add:[NSString stringWithFormat:@"beginExtensionRequest ok uuid=%@ pid=%d retriesLeft=%ld", identifier.UUIDString, strongSelf.pid, (long)retriesLeft]];
             if (strongSelf.pid <= 0) {
                 NSError *error = [NSError errorWithDomain:@"LiveProcess" code:3 userInfo:@{NSLocalizedDescriptionKey: @"Failed to obtain PID from LiveProcess"}];
+                [ArivaLaunchLog addError:@"pid missing after beginExtensionRequest" error:error];
                 [strongSelf.delegate appSceneVC:strongSelf didInitializeWithError:error];
                 return;
             }
@@ -146,6 +160,7 @@
                 [strongSelf setUpAppPresenterWithRetriesLeft:10];
             });
         } else if (retriesLeft > 0 && !strongSelf.isAppTerminationCleanUpCalled) {
+            [ArivaLaunchLog add:[NSString stringWithFormat:@"beginExtensionRequest returned nil identifier, retrying (left=%ld)", (long)retriesLeft]];
             // Recreate NSExtension and retry to handle orphaned LiveProcess shutting down after an abrupt quit.
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(600 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
                 __strong typeof(weakSelf) retrySelf = weakSelf;
@@ -158,11 +173,14 @@
                     freshExt.preferredLanguages = @[];
                     retrySelf.extension = freshExt;
                     [retrySelf configureExtensionHandlers];
+                } else {
+                    [ArivaLaunchLog addError:@"fresh NSExtension init failed" error:extError];
                 }
                 [retrySelf startExtensionRequestWithItem:item retriesLeft:retriesLeft - 1];
             });
         } else {
             NSError* error = [NSError errorWithDomain:@"LiveProcess" code:2 userInfo:@{NSLocalizedDescriptionKey: @"Failed to start app. Child process has unexpectedly crashed"}];
+            [ArivaLaunchLog addError:[NSString stringWithFormat:@"beginExtensionRequest failed cleanup=%d", strongSelf.isAppTerminationCleanUpCalled] error:error];
             [strongSelf.delegate appSceneVC:strongSelf didInitializeWithError:error];
         }
     }];
@@ -175,8 +193,12 @@
     RBSProcessPredicate* predicate = [PrivClass(RBSProcessPredicate) predicateMatchingIdentifier:@(self.pid)];
     FBProcessManager *manager = [PrivClass(FBProcessManager) sharedInstance];
     // At this point, the process is spawned and we're ready to create a scene to render in our app
-    RBSProcessHandle* processHandle = [PrivClass(RBSProcessHandle) handleForPredicate:predicate error:nil];
+    NSError *rbsError = nil;
+    RBSProcessHandle* processHandle = [PrivClass(RBSProcessHandle) handleForPredicate:predicate error:&rbsError];
     if (!processHandle) {
+        int pgid = self.pid > 0 ? getpgid(self.pid) : -1;
+        int pgidErrno = (pgid < 0) ? errno : 0;
+        [ArivaLaunchLog addError:[NSString stringWithFormat:@"RBSProcessHandle nil pid=%d pgid=%d errno=%d running=%d retriesLeft=%ld", self.pid, pgid, pgidErrno, self.isAppRunning, (long)retriesLeft] error:rbsError];
         if (retriesLeft > 0 && self.isAppRunning) {
             __weak typeof(self) weakSelf = self;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(150 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
@@ -184,9 +206,10 @@
             });
             return;
         }
-        [self appTerminationCleanUp];
+        [self appTerminationCleanUpWithReason:@"no_process_handle"];
         return;
     }
+    [ArivaLaunchLog add:[NSString stringWithFormat:@"RBSProcessHandle ok pid=%d bundle=%@ retriesLeft=%ld usesHosting=%d", self.pid, self.bundleId, (long)retriesLeft, self.usesHostingControllerAPI]];
     [manager registerProcessForAuditToken:processHandle.auditToken];
     UIApplicationSceneSpecification *specification = [UIApplicationSceneSpecification specification];
     
@@ -297,10 +320,12 @@
     self.contentView.layer.position = CGPointMake(0, 0);
     
     UIWindowScene *hostScene = self.view.window.windowScene ?: [MultitaskDockManager.shared keyWindow].windowScene;
+    [ArivaLaunchLog add:[NSString stringWithFormat:@"scene presenter ready sceneID=%@ pid=%d viewWindow=%d hostScene=%d contentView=%d", self.sceneID, self.pid, self.view.window != nil, hostScene != nil, self.contentView != nil]];
     [hostScene _registerSettingsDiffActionArray:@[self] forKey:self.sceneID];
 }
 
 - (void)terminate {
+    [ArivaLaunchLog add:[NSString stringWithFormat:@"terminate requested pid=%d running=%d", self.pid, self.isAppRunning]];
     if(self.isAppRunning) {
         [self.extension _kill:SIGTERM];
         __weak typeof(self) weakSelf = self;
@@ -310,18 +335,21 @@
                 return;
             }
             if (strongSelf.isAppRunning) {
+                [ArivaLaunchLog add:[NSString stringWithFormat:@"terminate escalating to SIGKILL pid=%d", strongSelf.pid]];
                 [strongSelf.extension _kill:SIGKILL];
             }
-            [strongSelf appTerminationCleanUp];
+            [strongSelf appTerminationCleanUpWithReason:@"terminate"];
         });
     } else {
-        [self appTerminationCleanUp];
+        [self appTerminationCleanUpWithReason:@"terminate_not_running"];
     }
 }
 
 - (void)_performActionsForUIScene:(UIScene *)scene withUpdatedFBSScene:(id)fbsScene settingsDiff:(FBSSceneSettingsDiff *)diff fromSettings:(UIApplicationSceneSettings *)settings transitionContext:(id)context lifecycleActionType:(uint32_t)actionType {
     if(!self.isAppRunning) {
-        [self appTerminationCleanUp];
+        int pgid = self.pid > 0 ? getpgid(self.pid) : -1;
+        [ArivaLaunchLog add:[NSString stringWithFormat:@"scene update detected dead process pid=%d pgid=%d errno=%d", self.pid, pgid, pgid < 0 ? errno : 0]];
+        [self appTerminationCleanUpWithReason:@"scene_process_dead"];
     }
     if(!diff) return;
     
@@ -411,10 +439,17 @@
 }
 
 - (void)appTerminationCleanUp {
+    [self appTerminationCleanUpWithReason:@"cleanup"];
+}
+
+- (void)appTerminationCleanUpWithReason:(NSString *)reason {
     if(_isAppTerminationCleanUpCalled) {
         return;
     }
     _isAppTerminationCleanUpCalled = true;
+    self.terminationReason = reason;
+    int pgid = _pid > 0 ? getpgid(_pid) : -1;
+    [ArivaLaunchLog add:[NSString stringWithFormat:@"appTerminationCleanUp reason=%@ pid=%d pgid=%d sceneID=%@", reason ?: @"nil", _pid, pgid, _sceneID ?: @"nil"]];
     dispatch_async(dispatch_get_main_queue(), ^{
         if(self.sceneID) {
             [self.view.window.windowScene _unregisterSettingsDiffActionArrayForKey:self.sceneID];
@@ -462,6 +497,7 @@
 - (void)viewDidMoveToWindow:(UIWindow *)newWindow shouldAppearOrDisappear:(BOOL)appear {
     [super viewDidMoveToWindow:newWindow shouldAppearOrDisappear:appear];
     if(!newWindow) {
+        [ArivaLaunchLog add:[NSString stringWithFormat:@"appSceneVC moved out of window pid=%d sceneID=%@ cleanup=%d", self.pid, self.sceneID ?: @"nil", self.isAppTerminationCleanUpCalled]];
         if(self.sceneID) {
             [self.view.window.windowScene _unregisterSettingsDiffActionArrayForKey:self.sceneID];
         }
