@@ -47,6 +47,7 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>livecontainer</string>
+				<string>arivajit</string>
 			</array>
 		</dict>
 	</array>

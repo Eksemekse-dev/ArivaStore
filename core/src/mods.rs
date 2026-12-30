@@ -1,5 +1,6 @@
 //! Zmiany w aplikacji przed podpisaniem: nazwa, bundle id, ikona i dyliby.
 
+use std::io::Read as _;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -18,6 +19,74 @@ pub struct Mods {
     pub dylibs: Vec<PathBuf>,
     /// Usuwa rozszerzenia i aplikację Watch: każde zajmuje osobne App ID z limitu 10 na tydzień.
     pub remove_extensions: bool,
+}
+
+/// Zapisuje do `out` największą ikonę aplikacji z pliku IPA (bez rozpakowywania reszty).
+pub fn extract_icon(ipa: &Path, out: &Path) -> Result<(), String> {
+    let file = fs::File::open(ipa).map_err(|e| e.to_string())?;
+    let mut zip = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
+    let names: Vec<String> = zip.file_names().filter_map(Result::ok).map(|n| n.into_owned()).collect();
+    // Tylko pliki leżące bezpośrednio w Payload/Nazwa.app/.
+    let top = |name: &str| -> Option<(String, String)> {
+        let mut parts = name.split('/');
+        match (parts.next(), parts.next(), parts.next(), parts.next()) {
+            (Some("Payload"), Some(app), Some(file), None) if app.ends_with(".app") => {
+                Some((app.to_string(), file.to_string()))
+            }
+            _ => None,
+        }
+    };
+    let app = names
+        .iter()
+        .find_map(|n| top(n).filter(|(_, f)| f == "Info.plist"))
+        .ok_or("No Info.plist")?
+        .0;
+    let mut data = Vec::new();
+    zip.by_name(&format!("Payload/{app}/Info.plist"))
+        .map_err(|e| e.to_string())?
+        .read_to_end(&mut data)
+        .map_err(|e| e.to_string())?;
+    let info = Value::from_reader(std::io::Cursor::new(data)).map_err(|e| e.to_string())?;
+    let mut declared = Vec::new();
+    for key in ["CFBundleIcons", "CFBundleIcons~ipad"] {
+        let files = info
+            .as_dictionary()
+            .and_then(|d| d.get(key))
+            .and_then(Value::as_dictionary)
+            .and_then(|d| d.get("CFBundlePrimaryIcon"))
+            .and_then(Value::as_dictionary)
+            .and_then(|d| d.get("CFBundleIconFiles"))
+            .and_then(Value::as_array);
+        declared.extend(files.into_iter().flatten().filter_map(Value::as_string).map(str::to_string));
+    }
+    let pngs: Vec<(String, String)> = names
+        .iter()
+        .filter_map(|n| {
+            let (dir, file) = top(n)?;
+            (dir == app && file.ends_with(".png")).then(|| (n.clone(), file))
+        })
+        .collect();
+    let matching = |test: &dyn Fn(&str) -> bool| -> Vec<&String> {
+        pngs.iter().filter(|(_, f)| test(f)).map(|(n, _)| n).collect()
+    };
+    let mut found = matching(&|f| declared.iter().any(|d| f.starts_with(d.trim_end_matches(".png"))));
+    if found.is_empty() {
+        found = matching(&|f| f.starts_with("AppIcon") || f.starts_with("Icon"));
+    }
+    let mut best: Option<(u64, &String)> = None;
+    for name in found {
+        let size = zip.by_name(name).map_err(|e| e.to_string())?.size();
+        if best.is_none_or(|(s, _)| size > s) {
+            best = Some((size, name));
+        }
+    }
+    let (_, name) = best.ok_or("No icon")?;
+    let mut icon = Vec::new();
+    zip.by_name(name)
+        .map_err(|e| e.to_string())?
+        .read_to_end(&mut icon)
+        .map_err(|e| e.to_string())?;
+    fs::write(out, icon).map_err(|e| e.to_string())
 }
 
 /// Rozpakowuje IPA do `work`, nanosi zmiany i zwraca ścieżkę katalogu `.app`.
@@ -312,5 +381,27 @@ mod tests {
         assert_eq!(without_team_suffix("com.x.game.ABCDE12345.GTP6P7359F"), "com.x.game");
         assert_eq!(without_team_suffix("com.x.PLAYGROUND"), "com.x.PLAYGROUND");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extracts_largest_icon_from_ipa() {
+        use std::io::Write as _;
+        let root = std::env::temp_dir().join(format!("ariva-icon-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let ipa = root.join("a.ipa");
+        let mut zip = zip::ZipWriter::new(fs::File::create(&ipa).unwrap());
+        for (name, data) in [
+            ("Payload/A.app/Info.plist", &b"<?xml version=\"1.0\"?><plist><dict/></plist>"[..]),
+            ("Payload/A.app/AppIcon60x60@2x.png", b"small"),
+            ("Payload/A.app/AppIcon76x76@2x.png", b"the-largest"),
+            ("Payload/A.app/PlugIns/B.appex/AppIconHuge.png", b"ignored-because-nested"),
+        ] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(data).unwrap();
+        }
+        zip.finish().unwrap();
+        extract_icon(&ipa, &root.join("out.png")).unwrap();
+        assert_eq!(fs::read(root.join("out.png")).unwrap(), b"the-largest");
+        fs::remove_dir_all(root).unwrap();
     }
 }

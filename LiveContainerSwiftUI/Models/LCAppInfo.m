@@ -215,6 +215,18 @@
 
 }
 
+- (UIImage*)arivaPlainIcon {
+    static NSCache<NSString*, UIImage*>* cache;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{ cache = [NSCache new]; });
+    UIImage* icon = [cache objectForKey:_bundlePath];
+    if(!icon) {
+        icon = [UIImage generateIconForBundleURL:[NSURL fileURLWithPath:_bundlePath] style:0 hasBorder:NO];
+        if(icon) [cache setObject:icon forKey:_bundlePath];
+    }
+    return icon;
+}
+
 - (void)clearIconCache {
     NSString* lightModeIconPath = [_bundlePath stringByAppendingPathComponent:@"LCAppIconLight.png"];
     NSString* darkModeIconPath = [_bundlePath stringByAppendingPathComponent:@"LCAppIconDark.png"];

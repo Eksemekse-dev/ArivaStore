@@ -264,6 +264,11 @@ enum ArivaCore {
 
     static func cancelPairing() { ariva_pair_cancel() }
 
+    @discardableResult
+    static func extractIcon(ipa: URL, to file: URL) -> Bool {
+        ariva_ipa_icon(ipa.path, file.path)
+    }
+
     static func listApps(_ request: [String: Any]) async throws -> [DeviceApp] {
         let body = try json(request)
         return try await background { try decode(ariva_list_apps(body)) }

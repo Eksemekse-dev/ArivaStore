@@ -60,6 +60,8 @@ typedef NS_ENUM(NSInteger, MultitaskSpecified){
 - (void)setBundlePath:(NSString*)newBundlePath;
 - (NSMutableDictionary*)info;
 - (UIImage*)iconIsDarkIcon:(BOOL)isDarkIcon;
+/// Ikona bez maski i obramowania iOS (kształt nadaje widok).
+- (UIImage*)arivaPlainIcon;
 - (void)clearIconCache;
 - (NSString*)displayName;
 - (NSString*)bundlePath;

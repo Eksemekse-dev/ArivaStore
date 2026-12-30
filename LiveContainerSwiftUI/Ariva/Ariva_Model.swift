@@ -559,7 +559,8 @@ final class ArivaModel: ObservableObject {
             "name": options.name,
             "bundle_id": options.bundleID,
             "icon_files": options.hasIcon ? arivaIconSizes.map { mods.appendingPathComponent($0.name).path } : [],
-            "dylibs": options.dylibs.map { mods.appendingPathComponent($0).path },
+            "dylibs": options.dylibs.map { mods.appendingPathComponent($0).path }
+                + (options.arivaJIT == true && ipa != "self" ? [try arivaJITDylib()] : []),
             "remove_extensions": options.removeExtensions ?? false,
         ] as [String: Any]
 
@@ -594,6 +595,37 @@ final class ArivaModel: ObservableObject {
         if options.increasedMemoryLimit && result.memory_limit != true {
             message = tr("Zainstalowano, ale Apple nie przyznało zwiększonego limitu pamięci.", "Installed, but Apple did not grant the increased memory limit entitlement.")
         }
+    }
+
+    private func arivaJITDylib() throws -> String {
+        guard let url = Bundle.main.url(forResource: "ArivaJIT", withExtension: "dylib") else {
+            throw ArivaCoreError(message: tr("W tym buildzie ArivaStore brakuje ArivaJIT.dylib.", "This ArivaStore build is missing ArivaJIT.dylib."))
+        }
+        return url.path
+    }
+
+    // MARK: ArivaJIT
+
+    func autoJIT(for app: ArivaInstalledApp) -> Bool {
+        app.options?.arivaJIT == true && UserDefaults.standard.object(forKey: "arivaPhoneJIT." + app.bundleID) as? Bool != false
+    }
+
+    /// Wyłączenie tylko ignoruje prośby. Włączenie dla aplikacji bez biblioteki instaluje ją ponownie.
+    func setAutoJIT(_ on: Bool, for app: ArivaInstalledApp) {
+        UserDefaults.standard.set(on, forKey: "arivaPhoneJIT." + app.bundleID)
+        objectWillChange.send()
+        guard on, app.options?.arivaJIT != true else { return }
+        var options = options(for: app)
+        options.arivaJIT = true
+        run(tr("Instalowanie \(app.name)…", "Installing \(app.name)…")) {
+            try await self.sideload(ipa: app.ipa, title: app.name, options: options)
+        }
+    }
+
+    func jitRequested(bundleID: String) {
+        guard let app = installed.first(where: { $0.bundleID == bundleID }), autoJIT(for: app) else { return }
+        ArivaJITSessions.shared.start("JIT: \(app.name)", target: ["bundleID": app.bundleID],
+                                      appName: app.name, appIcon: arivaRecordIcon(app))
     }
 
     private func save(_ record: ArivaInstalledApp) throws {

@@ -38,5 +38,9 @@ rm -rf build/Payload/LiveContainer.app/Frameworks/SideStoreSupport.framework
 cp -R build/jit/Build/Products/Release-iphoneos/StikJIT.framework build/Payload/LiveContainer.app/Frameworks/
 test -f build/Payload/LiveContainer.app/Frameworks/StikJIT.framework/universal.js
 nm -gU build/Payload/LiveContainer.app/Frameworks/StikJIT.framework/StikJIT | grep -q ariva_jit_run
+# ArivaJIT leży w paczce jako zwykły plik: ArivaStore wstrzykuje go do instalowanych aplikacji, nie do siebie.
+xcrun -sdk iphoneos clang -dynamiclib -arch arm64 -miphoneos-version-min=14.0 -fobjc-arc -Os \
+  -framework Foundation -framework UIKit -install_name @rpath/ArivaJIT.dylib \
+  -o build/Payload/LiveContainer.app/ArivaJIT.dylib arivajit/ArivaJIT.m
 (cd build && zip -qry ArivaStore.ipa Payload -x "._*" -x ".DS_Store")
 echo "Gotowe: build/ArivaStore.ipa"

@@ -686,6 +686,19 @@ pub unsafe extern "C" fn ariva_unpack_ipa(request: *const c_char) -> *mut c_char
     respond(unsafe { parse::<UnpackRequest>(request) }.and_then(unpack_ipa))
 }
 
+/// Zapisuje ikonę aplikacji z pliku IPA do `out`.
+///
+/// # Safety
+/// `ipa` i `out` to poprawne napisy C.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ariva_ipa_icon(ipa: *const c_char, out: *const c_char) -> bool {
+    if ipa.is_null() || out.is_null() {
+        return false;
+    }
+    let path = |p: *const c_char| unsafe { std::ffi::CStr::from_ptr(p) }.to_string_lossy().into_owned();
+    mods::extract_icon(path(ipa).as_ref(), path(out).as_ref()).is_ok()
+}
+
 /// # Safety
 /// `value` pochodzi z funkcji `ariva_*` i nie został jeszcze zwolniony.
 #[unsafe(no_mangle)]

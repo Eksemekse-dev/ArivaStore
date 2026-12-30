@@ -1,4 +1,5 @@
 #pragma once
+#include <stdbool.h>
 
 // Odpowiedzi to JSON {"ok": ...} lub {"error": "..."}; zwalniaj przez ariva_free.
 // Callback z pytaniem zwraca JSON zaalokowany przez malloc (strdup) albo NULL.
@@ -16,4 +17,5 @@ char *ariva_export_certificate(ariva_ask_fn choose, void *ctx);
 typedef void (*ariva_event_fn)(void *ctx, const char *event);
 char *ariva_pair_host(const char *request, ariva_event_fn event, void *ctx);
 void ariva_pair_cancel(void);
+bool ariva_ipa_icon(const char *ipa, const char *out);
 void ariva_free(char *value);

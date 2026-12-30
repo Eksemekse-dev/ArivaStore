@@ -35,6 +35,8 @@ struct ArivaInstallOptions: Codable {
     var increasedMemoryLimit = true
     /// Opcjonalne, żeby zapisane wcześniej ustawienia nadal się wczytywały.
     var removeExtensions: Bool? = nil
+    /// Wstrzykuje ArivaJIT.dylib: aplikacja przy starcie prosi ArivaStore o JIT.
+    var arivaJIT: Bool? = nil
 }
 
 /// Wybór miejsca instalacji: silnik LiveContainer albo zwykły sideload na iPhone'a.
@@ -98,7 +100,11 @@ enum ArivaPaths {
     static func remove(ipa: String) {
         try? FileManager.default.removeItem(at: ipas.appendingPathComponent(ipa))
         try? FileManager.default.removeItem(at: root.appendingPathComponent("mods-" + ipa))
+        try? FileManager.default.removeItem(at: icons.appendingPathComponent(ipa + ".png"))
     }
+
+    /// Ikony aplikacji zainstalowanych na iPhonie.
+    static var icons: URL { directory("icons") }
 
     static var pairing: URL { root.appendingPathComponent("pairing.plist") }
     static var installed: URL { root.appendingPathComponent("installed.json") }

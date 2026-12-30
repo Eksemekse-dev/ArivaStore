@@ -85,6 +85,7 @@ struct ArivaOptionsView: View {
 
                 Section {
                     Toggle(model.tr("Zwiększony limit pamięci", "Increased memory limit"), isOn: $options.increasedMemoryLimit)
+                    Toggle("ArivaJIT (auto JIT)", isOn: Binding(get: { options.arivaJIT == true }, set: { options.arivaJIT = $0 }))
                     Toggle(model.tr("Usuń rozszerzenia z IPA", "Remove extensions from IPA"), isOn: Binding(
                         get: { options.removeExtensions ?? false },
                         set: { options.removeExtensions = $0 }))

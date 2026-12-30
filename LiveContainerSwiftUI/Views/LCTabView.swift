@@ -182,6 +182,13 @@ struct LCTabView: View {
     
     func dispatchURL(url: URL) {
         ArivaLaunchLog.add("link: \(url.host ?? "file") \(url.query ?? "")")
+        // Prośba o JIT od biblioteki ArivaJIT z zainstalowanej aplikacji.
+        if url.scheme?.lowercased() == "arivajit" {
+            if let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "bundle-id" })?.value {
+                arivaModel.jitRequested(bundleID: id)
+            }
+            return
+        }
         repeat {
             if url.isFileURL {
                 sharedModel.selectedTab = .apps

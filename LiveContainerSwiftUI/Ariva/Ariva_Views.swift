@@ -1,6 +1,25 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+private let arivaIconCache = NSCache<NSString, UIImage>()
+
+/// Ikona aplikacji zainstalowanej na iPhonie: własna, z pliku IPA albo ArivaStore.
+func arivaRecordIcon(_ record: ArivaInstalledApp) -> UIImage? {
+    if record.ipa == "self" || record.bundleID == Bundle.main.bundleIdentifier {
+        return UIImage(named: "AppIcon60x60")
+    }
+    if let cached = arivaIconCache.object(forKey: record.ipa as NSString) { return cached }
+    var file = ArivaPaths.icons.appendingPathComponent(record.ipa + ".png")
+    if record.options?.hasIcon == true {
+        file = ArivaPaths.mods(record.ipa).appendingPathComponent(arivaIconSizes[1].name)
+    } else if !FileManager.default.fileExists(atPath: file.path) {
+        ArivaCore.extractIcon(ipa: ArivaPaths.ipas.appendingPathComponent(record.ipa), to: file)
+    }
+    guard let image = UIImage(contentsOfFile: file.path) else { return nil }
+    arivaIconCache.setObject(image, forKey: record.ipa as NSString)
+    return image
+}
+
 /// Ikona aplikacji: obraz z silnika, adres ze źródła albo pierwsza litera nazwy.
 struct ArivaIcon: View {
     var image: UIImage? = nil
@@ -381,7 +400,7 @@ struct ArivaLibraryView: View {
         var detail = model.tr("Ekran główny iOS", "iOS Home Screen")
         if let version = record.version { detail += " · v" + version }
         return HStack(spacing: 10) {
-            ArivaIcon(name: record.name, size: 52).grayscale(allowed ? 0 : 1)
+            ArivaIcon(image: arivaRecordIcon(record), name: record.name, size: 52).grayscale(allowed ? 0 : 1)
             VStack(alignment: .leading, spacing: 2) {
                 Text(record.name).font(.system(size: 16, weight: .semibold)).foregroundColor(.arivaInk).lineLimit(1)
                 Text(detail).font(.system(size: 12)).foregroundColor(allowed ? .arivaMuted : .red).lineLimit(1)
@@ -487,7 +506,7 @@ private struct ArivaInsideRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            ArivaIcon(image: app.appInfo.iconIsDarkIcon(false), name: app.appInfo.displayName() ?? "?", size: 52)
+            ArivaIcon(image: app.appInfo.arivaPlainIcon(), name: app.appInfo.displayName() ?? "?", size: 52)
             VStack(alignment: .leading, spacing: 2) {
                 Text(app.appInfo.displayName() ?? "?")
                     .font(.system(size: 16, weight: .semibold)).foregroundColor(.arivaInk).lineLimit(1)
@@ -595,7 +614,7 @@ private struct ArivaInsideSheet: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 18) {
-                ArivaSheetHeader(image: app.appInfo.iconIsDarkIcon(false),
+                ArivaSheetHeader(image: app.appInfo.arivaPlainIcon(),
                                  name: app.appInfo.displayName() ?? "?",
                                  detail: "v" + (app.appInfo.version() ?? "?") + " · " + model.tr("Uruchamianie z Arivy", "Runs inside Ariva"),
                                  bundleID: app.appInfo.bundleIdentifier() ?? "")
@@ -836,7 +855,7 @@ private struct ArivaPhoneSheet: View {
         let state = model.installState(for: record.bundleID)
         let allowed = model.isRefreshAllowed(for: record)
         return VStack(spacing: 18) {
-            ArivaSheetHeader(image: nil, name: record.name,
+            ArivaSheetHeader(image: arivaRecordIcon(record), name: record.name,
                              detail: (record.version.map { "v\($0) · " } ?? "") + model.tr("Ekran główny iOS", "iOS Home Screen"),
                              bundleID: record.bundleID)
             VStack(alignment: .leading, spacing: 12) {
@@ -869,6 +888,24 @@ private struct ArivaPhoneSheet: View {
             }
             .padding(16)
             .arivaGlass(22)
+            if record.ipa != "self" && record.bundleID != Bundle.main.bundleIdentifier {
+                VStack(alignment: .leading, spacing: 6) {
+                    Toggle("Auto JIT (ArivaJIT)", isOn: Binding(
+                        get: { model.autoJIT(for: record) },
+                        set: { on in
+                            model.setAutoJIT(on, for: record)
+                            if on && record.options?.arivaJIT != true { dismiss() }
+                        }))
+                        .font(.system(size: 14, weight: .semibold))
+                        .disabled(record.options?.arivaJIT != true && (!allowed || model.busy != nil))
+                    Text(record.options?.arivaJIT == true
+                         ? model.tr("Po otwarciu aplikacja sama poprosi ArivaStore o JIT.", "When opened, the app asks ArivaStore for JIT.")
+                         : model.tr("Włączenie zainstaluje aplikację ponownie z ArivaJIT.", "Turning this on reinstalls the app with ArivaJIT."))
+                        .font(.system(size: 12)).foregroundColor(.arivaMuted)
+                }
+                .padding(16)
+                .arivaGlass(22)
+            }
             HStack(spacing: 10) {
                 Button {
                     ArivaJITSessions.shared.start("JIT: \(record.name)", target: ["bundleID": record.bundleID])

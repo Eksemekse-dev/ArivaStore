@@ -41,7 +41,7 @@ struct ArivaJITView: View {
             let version: String = app.appInfo.version() ?? "?"
             let detail: String = model.tr("Uruchamianie z Arivy", "Runs inside Ariva") + " · v" + version
             list.append(ArivaJITTarget(id: "lc:" + path, name: app.appInfo.displayName() ?? "?", detail: detail,
-                                       icon: app.appInfo.iconIsDarkIcon(false), app: app, bundleID: nil, allowed: true))
+                                       icon: app.appInfo.arivaPlainIcon(), app: app, bundleID: nil, allowed: true))
         }
         let own = Bundle.main.bundleIdentifier
         let found = Set(model.deviceApps.map(\.bundle_id))
@@ -58,7 +58,8 @@ struct ArivaJITView: View {
         var detail = model.tr("Ekran główny iOS", "iOS Home Screen")
         if let version { detail += " · v" + version }
         if !allowed { detail += " · no get-task-allow" }
-        return ArivaJITTarget(id: id, name: name, detail: detail, icon: nil, app: nil, bundleID: id, allowed: allowed)
+        let icon = model.installed.first { $0.bundleID == id }.flatMap { arivaRecordIcon($0) }
+        return ArivaJITTarget(id: id, name: name, detail: detail, icon: icon, app: nil, bundleID: id, allowed: allowed)
     }
 
     private var target: ArivaJITTarget? {
