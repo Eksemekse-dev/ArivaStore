@@ -1,0 +1,19 @@
+name: Build IPA
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ipa:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - run: chmod +x ./scripts/*.sh
+      - run: brew install xcodegen
+      - run: cargo test --manifest-path core/Cargo.toml
+      - run: ./scripts/build-ipa.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ArivaStore-ipa
+          path: build/ArivaStore.ipa

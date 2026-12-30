@@ -1,0 +1,124 @@
+name: ArivaStore
+options:
+  bundleIdPrefix: dev.eksemekse
+  deploymentTarget:
+    iOS: "16.0"
+
+targets:
+  ArivaStore:
+    type: application
+    platform: iOS
+    sources:
+      - app/Sources
+      - app/Resources
+      - path: THIRD_PARTY.md
+        buildPhase: resources
+      - path: LICENSES
+        type: folder
+        buildPhase: resources
+    info:
+      path: app/Info.plist
+      properties:
+        CFBundleDisplayName: ArivaStore
+        CFBundleShortVersionString: "0.3.0"
+        CFBundleVersion: "3"
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        NSLocalNetworkUsageDescription: ArivaStore łączy się z tym urządzeniem przez LocalDevVPN, aby instalować aplikacje i włączać JIT.
+        NSBonjourServices: [_remotepairing._tcp]
+        CFBundleURLTypes:
+          - CFBundleURLName: dev.eksemekse.arivastore
+            CFBundleURLSchemes:
+              - arivastore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.eksemekse.arivastore
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ARCHS: arm64
+        SWIFT_VERSION: "5.0"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_OBJC_BRIDGING_HEADER: app/Sources/ArivaStore-Bridging-Header.h
+        HEADER_SEARCH_PATHS: $(SRCROOT)/core/include
+        LIBRARY_SEARCH_PATHS: $(SRCROOT)/core/target/aarch64-apple-ios/release
+        OTHER_LDFLAGS: -larivacore
+    dependencies:
+      - sdk: Security.framework
+      - sdk: SystemConfiguration.framework
+      - sdk: CoreFoundation.framework
+      - sdk: libiconv.tbd
+      - sdk: libresolv.tbd
+      - target: StikJIT
+        embed: true
+        link: false
+      - target: ArivaJIT
+
+  # Rozszerzenie z silnikiem StikDebug: osobny proces, który podpina debugger.
+  ArivaJIT:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.4"
+    sources:
+      - jit-helper/JITRequestHandler.swift
+    info:
+      path: jit-helper/Info.plist
+      properties:
+        CFBundleDisplayName: ArivaJIT
+        CFBundleShortVersionString: "0.3.0"
+        CFBundleVersion: "3"
+        NSLocalNetworkUsageDescription: ArivaStore łączy się z tym urządzeniem przez LocalDevVPN, aby włączać JIT.
+        NSBonjourServices: [_remotepairing._tcp]
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.ar.viewer
+          NSExtensionPrincipalClass: JITRequestHandler
+          NSExtensionContextClass: NSExtensionContext
+          NSExtensionContextHostClass: NSExtensionContext
+          NSExtensionAttributes:
+            NSExtensionActivationRule: FALSEPREDICATE
+        XPCService:
+          ServiceType: Application
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.eksemekse.arivastore.jit
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ARCHS: arm64
+        SWIFT_VERSION: "5.0"
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/../../Frameworks"
+    dependencies:
+      - target: StikJIT
+        embed: false
+
+  # StikJIT budowany ze źródeł pobranych przez scripts/build-ipa.sh (ustawienia z jego project.yml).
+  StikJIT:
+    type: framework
+    platform: iOS
+    deploymentTarget: "17.4"
+    sources:
+      - path: vendor/StikJIT/Sources
+      - path: vendor/StikJIT/Scripts
+        buildPhase: resources
+      - path: jit/StikJIT+Launch.swift
+    dependencies:
+      - sdk: JavaScriptCore.framework
+      - sdk: Network.framework
+      - sdk: Security.framework
+      - sdk: CFNetwork.framework
+      - sdk: SystemConfiguration.framework
+      - sdk: IOKit.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.eksemekse.arivastore.stikjit
+        PRODUCT_NAME: StikJIT
+        ARCHS: arm64
+        SWIFT_VERSION: "5.0"
+        MARKETING_VERSION: "2.0.1"
+        CURRENT_PROJECT_VERSION: "12"
+        GENERATE_INFOPLIST_FILE: YES
+        CLANG_CXX_LIBRARY: "libc++"
+        DEFINES_MODULE: YES
+        BUILD_LIBRARY_FOR_DISTRIBUTION: YES
+        SKIP_INSTALL: YES
+        SWIFT_INCLUDE_PATHS: "$(SRCROOT)/vendor/StikJIT/idevice $(SRCROOT)/vendor/StikJIT/iokit"
+        HEADER_SEARCH_PATHS: "$(SRCROOT)/vendor/StikJIT/idevice $(SRCROOT)/vendor/StikJIT/iokit"
+        LIBRARY_SEARCH_PATHS: "$(SRCROOT)/vendor/StikJIT/idevice"
+        OTHER_LDFLAGS: "$(inherited) -Wl,-hidden-lidevice_ffi"
+        DEAD_CODE_STRIPPING: YES
