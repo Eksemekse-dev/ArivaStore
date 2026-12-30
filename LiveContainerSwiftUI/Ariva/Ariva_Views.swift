@@ -648,20 +648,30 @@ private struct ArivaInsideSheet: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(model.tr("Skrót i ikona", "Shortcut and icon"))
                         .font(.system(size: 13)).foregroundColor(.arivaMuted)
-                    Button {
-                        addToHomeScreenProfile()
-                    } label: {
-                        Label(model.tr("Dodaj do ekranu głównego (profil)", "Add to Home Screen (profile)"), systemImage: "plus.app")
-                    }
-                    .buttonStyle(ArivaPillStyle(wide: true))
-                    HStack(spacing: 10) {
+                    // Aplikacji z JIT nie da się poprawnie uruchomić z ekranu głównego, więc nie dajemy tam skrótu.
+                    let jit = autoJIT || app.appInfo.isJITNeeded || app.appInfo.is32bit
+                    if jit {
+                        Text(model.tr("Aplikacje z JIT uruchamiaj z ArivaStore. Skrót na ekranie głównym jest niedostępny.",
+                                      "Open JIT apps from ArivaStore. Home Screen shortcuts are not available for them."))
+                            .font(.system(size: 12)).foregroundColor(.arivaMuted)
+                    } else {
                         Button {
-                            copyLaunchLink()
+                            addToHomeScreenProfile()
                         } label: {
-                            Label(copiedLink ? model.tr("Skopiowano", "Copied") : model.tr("Kopiuj link", "Copy link"),
-                                  systemImage: copiedLink ? "checkmark" : "link")
+                            Label(model.tr("Dodaj do ekranu głównego (profil)", "Add to Home Screen (profile)"), systemImage: "plus.app")
                         }
                         .buttonStyle(ArivaPillStyle(wide: true))
+                    }
+                    HStack(spacing: 10) {
+                        if !jit {
+                            Button {
+                                copyLaunchLink()
+                            } label: {
+                                Label(copiedLink ? model.tr("Skopiowano", "Copied") : model.tr("Kopiuj link", "Copy link"),
+                                      systemImage: copiedLink ? "checkmark" : "link")
+                            }
+                            .buttonStyle(ArivaPillStyle(wide: true))
+                        }
                         Button {
                             saveIconToFiles()
                         } label: {

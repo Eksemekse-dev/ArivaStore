@@ -9,7 +9,6 @@ struct ArivaOnboardingView: View {
     @State private var vpnActive = false
     @State private var confirmWithoutVPN = false
 
-    private let timer = Timer.publish(every: 1.5, on: .main, in: .common).autoconnect()
     private let vpnStore = URL(string: "https://apps.apple.com/app/id6755608044")!
 
     var body: some View {
@@ -23,8 +22,10 @@ struct ArivaOnboardingView: View {
                     pairing
                     options
                     Button(model.tr("Zakończ konfigurację", "Finish setup")) {
-                        refreshVPN()
-                        if vpnActive { finish() } else { confirmWithoutVPN = true }
+                        Task {
+                            await refreshVPN()
+                            if vpnActive { finish() } else { confirmWithoutVPN = true }
+                        }
                     }
                     .buttonStyle(ArivaPillStyle(filled: true, wide: true))
                     Button(model.tr("Pomiń na razie", "Skip for now")) { finish() }
@@ -36,8 +37,13 @@ struct ArivaOnboardingView: View {
             }
             .scrollDismissesKeyboard(.interactively)
         }
-        .onAppear { refreshVPN() }
-        .onReceive(timer) { _ in refreshVPN() }
+        .task {
+            // Sprawdzamy w pętli: użytkownik włącza VPN w innej aplikacji i wraca.
+            while !Task.isCancelled {
+                await refreshVPN()
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+            }
+        }
         .alert(model.tr("VPN jest wyłączony", "VPN is off"), isPresented: $confirmWithoutVPN) {
             Button(model.tr("Wróć", "Go back"), role: .cancel) {}
             Button(model.tr("Zakończ mimo to", "Finish anyway")) { finish() }
@@ -47,7 +53,9 @@ struct ArivaOnboardingView: View {
         }
     }
 
-    private func refreshVPN() { vpnActive = arivaVPNActive(deviceIP: model.deviceIP) }
+    @MainActor private func refreshVPN() async {
+        vpnActive = await arivaVPNActive(deviceIP: model.deviceIP)
+    }
 
     private func finish() {
         ArivaPairing.shared.cancel()
@@ -111,6 +119,11 @@ struct ArivaOnboardingView: View {
                                        "VPN not detected. Install LocalDevVPN and turn it on."),
                   systemImage: vpnActive ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                 .font(.system(size: 14)).foregroundColor(vpnActive ? .green : .orange)
+            if !vpnActive {
+                let found = arivaVPNAddresses()
+                Text(model.tr("Adresy VPN: ", "VPN addresses: ") + (found.isEmpty ? model.tr("brak", "none") : found.joined(separator: ", ")))
+                    .font(.system(size: 12, design: .monospaced)).foregroundColor(.arivaMuted)
+            }
             Link(destination: vpnStore) {
                 Label(model.tr("Pobierz LocalDevVPN", "Get LocalDevVPN"), systemImage: "arrow.up.right.square")
             }

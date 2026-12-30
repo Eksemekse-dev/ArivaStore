@@ -337,6 +337,15 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
     }
 
     private func createAppClip() async {
+        let info = configuration.model.appInfo
+        let autoJIT = UserDefaults.standard.object(forKey: "arivaAutoJIT." + (info.relativeBundlePath ?? "")) as? Bool
+            ?? UserDefaults.standard.bool(forKey: "arivaBuiltInJIT")
+        if autoJIT || info.isJITNeeded || info.is32bit {
+            showError(arivaTr("Aplikacji z JIT nie można dodać do ekranu głównego.",
+                              "JIT apps cannot be added to the Home Screen."))
+            return
+        }
+
         guard let style = await delegate.promptForGeneratedIconStyle() else {
             return
         }

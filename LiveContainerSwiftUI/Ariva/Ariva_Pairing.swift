@@ -4,12 +4,12 @@ import SwiftUI
 import UniformTypeIdentifiers
 import UserNotifications
 
-/// Czy działa tunel LocalDevVPN: interfejs utun z adresem w tej samej sieci /24 co IP urządzenia.
-func arivaVPNActive(deviceIP: String) -> Bool {
-    let prefix = deviceIP.split(separator: ".").prefix(3).joined(separator: ".") + "."
+/// Adresy IPv4 interfejsów VPN (utun).
+func arivaVPNAddresses() -> [String] {
     var list: UnsafeMutablePointer<ifaddrs>?
-    guard getifaddrs(&list) == 0 else { return false }
+    guard getifaddrs(&list) == 0 else { return [] }
     defer { freeifaddrs(list) }
+    var result: [String] = []
     var cursor = list
     while let entry = cursor?.pointee {
         cursor = entry.ifa_next
@@ -17,11 +17,43 @@ func arivaVPNActive(deviceIP: String) -> Bool {
               String(cString: entry.ifa_name).hasPrefix("utun") else { continue }
         var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
         if getnameinfo(address, socklen_t(address.pointee.sa_len), &host, socklen_t(host.count),
-                       nil, 0, NI_NUMERICHOST) == 0, String(cString: host).hasPrefix(prefix) {
-            return true
+                       nil, 0, NI_NUMERICHOST) == 0 {
+            result.append(String(cString: host))
         }
     }
-    return false
+    return result
+}
+
+/// Czy przez tunel odpowiada sam iPhone (port lockdownd). Działa niezależnie od adresów LocalDevVPN.
+private func arivaDeviceReachable(_ deviceIP: String) async -> Bool {
+    await withCheckedContinuation { continuation in
+        let queue = DispatchQueue(label: "ariva.vpn.probe")
+        let connection = NWConnection(host: NWEndpoint.Host(deviceIP), port: 62078, using: .tcp)
+        var finished = false
+        func finish(_ value: Bool) {
+            guard !finished else { return }
+            finished = true
+            connection.cancel()
+            continuation.resume(returning: value)
+        }
+        connection.stateUpdateHandler = { state in
+            switch state {
+            case .ready: finish(true)
+            case .failed: finish(false)
+            default: break
+            }
+        }
+        connection.start(queue: queue)
+        queue.asyncAfter(deadline: .now() + 1) { finish(false) }
+    }
+}
+
+/// LocalDevVPN jest włączony, gdy tunel ma adres z sieci urządzenia albo 10.x, lub iPhone przez niego odpowiada.
+func arivaVPNActive(deviceIP: String) async -> Bool {
+    let ip = String(deviceIP.split(separator: "/").first ?? "").trimmingCharacters(in: .whitespaces)
+    let prefix = ip.split(separator: ".").prefix(3).joined(separator: ".") + "."
+    if arivaVPNAddresses().contains(where: { $0.hasPrefix(prefix) || $0.hasPrefix("10.") }) { return true }
+    return await arivaDeviceReachable(ip)
 }
 
 /// Ogłasza „komputer do sparowania” przez Bonjour i przekazuje połączenia do rdzenia na 127.0.0.1.
