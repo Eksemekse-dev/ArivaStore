@@ -48,8 +48,8 @@ struct ArivaOnboardingView: View {
             Button(model.tr("Wróć", "Go back"), role: .cancel) {}
             Button(model.tr("Zakończ mimo to", "Finish anyway")) { finish() }
         } message: {
-            Text(model.tr("Bez LocalDevVPN instalacja i JIT nie będą działać.",
-                          "Without LocalDevVPN, installing and JIT will not work."))
+            Text(model.tr("Bez tunelu WireGuard / LocalDevVPN instalacja i JIT nie będą działać.",
+                          "Without a WireGuard / LocalDevVPN tunnel, installing and JIT will not work."))
         }
     }
 
@@ -113,10 +113,10 @@ struct ArivaOnboardingView: View {
 
     private var vpn: some View {
         VStack(alignment: .leading, spacing: 14) {
-            ArivaCardTitle(title: "2. LocalDevVPN")
+            ArivaCardTitle(title: model.tr("2. VPN (WireGuard / LocalDevVPN)", "2. VPN (WireGuard / LocalDevVPN)"))
             Label(vpnActive ? model.tr("VPN jest włączony", "VPN is on")
-                            : model.tr("Nie wykryto VPN. Zainstaluj LocalDevVPN i włącz go.",
-                                       "VPN not detected. Install LocalDevVPN and turn it on."),
+                            : model.tr("Nie wykryto VPN. Połącz przez WireGuard lub włącz LocalDevVPN.",
+                                       "VPN not detected. Connect via WireGuard or turn on LocalDevVPN."),
                   systemImage: vpnActive ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                 .font(.system(size: 14)).foregroundColor(vpnActive ? .green : .orange)
             if !vpnActive {
@@ -124,8 +124,10 @@ struct ArivaOnboardingView: View {
                 Text(model.tr("Adresy VPN: ", "VPN addresses: ") + (found.isEmpty ? model.tr("brak", "none") : found.joined(separator: ", ")))
                     .font(.system(size: 12, design: .monospaced)).foregroundColor(.arivaMuted)
             }
+            ArivaWireGuardPanel()
+            Divider()
             Link(destination: vpnStore) {
-                Label(model.tr("Pobierz LocalDevVPN", "Get LocalDevVPN"), systemImage: "arrow.up.right.square")
+                Label(model.tr("Pobierz LocalDevVPN (alternatywa)", "Get LocalDevVPN (alternative)"), systemImage: "arrow.up.right.square")
             }
             .buttonStyle(ArivaPillStyle(wide: true))
         }

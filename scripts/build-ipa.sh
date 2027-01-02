@@ -42,5 +42,10 @@ nm -gU build/Payload/LiveContainer.app/Frameworks/StikJIT.framework/StikJIT | gr
 xcrun -sdk iphoneos clang -dynamiclib -arch arm64 -miphoneos-version-min=14.0 -fobjc-arc -Os \
   -framework Foundation -framework UIKit -install_name @rpath/ArivaJIT.dylib \
   -o build/Payload/LiveContainer.app/ArivaJIT.dylib arivajit/ArivaJIT.m
+# Dołącz plik tunelu WireGuard, jeśli jest w repozytorium.
+if [ -f Resources/ArivaStore.conf ]; then
+  cp Resources/ArivaStore.conf build/Payload/LiveContainer.app/ArivaStore.conf
+fi
+
 (cd build && zip -qry ArivaStore.ipa Payload -x "._*" -x ".DS_Store")
 echo "Gotowe: build/ArivaStore.ipa"

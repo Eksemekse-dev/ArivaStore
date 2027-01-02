@@ -952,8 +952,8 @@ private struct ArivaPhoneSheet: View {
             return model.tr("Brak get-task-allow: podpis nie pasuje i odświeżanie jest zablokowane.",
                             "get-task-allow is missing: the signature does not match and refresh is blocked.")
         case .unknown:
-            return model.tr("Stan nieznany. Sprawdź urządzenie (potrzebny plik parowania i LocalDevVPN).",
-                            "Unknown. Check the device (needs a pairing file and LocalDevVPN).")
+            return model.tr("Stan nieznany. Sprawdź urządzenie (potrzebny plik parowania i WireGuard / LocalDevVPN).",
+                            "Unknown. Check the device (needs a pairing file and WireGuard / LocalDevVPN).")
         }
     }
 }
@@ -1150,9 +1150,11 @@ struct ArivaSettingsView: View {
     private var device: some View {
         VStack(alignment: .leading, spacing: 14) {
             ArivaCardTitle(title: model.tr("Urządzenie i RPPairing", "Device and RPPairing"),
-                           subtitle: model.tr("Połączenie lokalnego tunelu LocalDevVPN dla debuggera JIT.",
-                                              "LocalDevVPN tunnel connection for the JIT debugger."))
+                           subtitle: model.tr("Połączenie tunelu WireGuard / LocalDevVPN dla debuggera JIT i podpisywania.",
+                                              "WireGuard / LocalDevVPN tunnel connection for the JIT debugger and signing."))
             ArivaPairingPanel()
+            Divider()
+            ArivaWireGuardPanel()
             Divider()
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 6) {
@@ -1325,8 +1327,8 @@ struct ArivaTargetChoiceView: View {
                     Text(toLiveContainer
                          ? model.tr("Aplikacja trafi do zakładki „Aplikacje LC”. Nie zużywa limitu aplikacji Apple ID.",
                                     "The app will be added inside ArivaStore and won't use an Apple ID app slot.")
-                         : model.tr("Klasyczna instalacja na ekran główny iPhone'a przy użyciu certyfikatu Apple ID oraz LocalDevVPN.",
-                                    "Standard installation to the iPhone Home Screen using your Apple ID certificate and LocalDevVPN."))
+                         : model.tr("Klasyczna instalacja na ekran główny iPhone'a przy użyciu certyfikatu Apple ID oraz WireGuard / LocalDevVPN.",
+                                    "Standard installation to the iPhone Home Screen using your Apple ID certificate and WireGuard / LocalDevVPN."))
                 }
             }
             .navigationTitle(model.tr("Gdzie zainstalować?", "Where to install?"))

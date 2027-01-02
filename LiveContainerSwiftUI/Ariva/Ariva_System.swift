@@ -61,7 +61,7 @@ func arivaScheduleExpiryReminder(for app: ArivaInstalledApp) {
         guard granted else { return }
         let content = UNMutableNotificationContent()
         content.title = arivaTr("Odśwież \(app.name)", "Refresh \(app.name)")
-        content.body = arivaTr("Podpis wygasa jutro. Włącz LocalDevVPN i otwórz ArivaStore.", "Signature expires tomorrow. Turn on LocalDevVPN and open ArivaStore.")
+        content.body = arivaTr("Podpis wygasa jutro. Włącz WireGuard / LocalDevVPN i otwórz ArivaStore.", "Signature expires tomorrow. Turn on WireGuard / LocalDevVPN and open ArivaStore.")
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: delay, repeats: false)
         center.add(UNNotificationRequest(identifier: app.bundleID, content: content, trigger: trigger))
     }
